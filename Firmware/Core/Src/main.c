@@ -29,6 +29,7 @@
 #include "imu_driver.h"
 #include "ssd1306.h"
 #include "ssd1306_fonts.h"
+#include "sim_test.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -119,6 +120,7 @@ int main(void)
   MX_TIM6_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  SimTest_RunAll();
   SignalProc_BufferInit(&sample_buf);
   SignalProc_FsrFilterInit(&fsr_filter);
   SignalProc_TremorFilterInit(&tremor_filter);

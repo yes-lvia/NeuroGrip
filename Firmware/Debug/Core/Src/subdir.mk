@@ -9,6 +9,7 @@ C_SRCS += \
 ../Core/Src/main.c \
 ../Core/Src/parkinson_logic.c \
 ../Core/Src/signal_proc.c \
+../Core/Src/sim_test.c \
 ../Core/Src/ssd1306.c \
 ../Core/Src/ssd1306_fonts.c \
 ../Core/Src/stm32g4xx_hal_msp.c \
@@ -22,6 +23,7 @@ OBJS += \
 ./Core/Src/main.o \
 ./Core/Src/parkinson_logic.o \
 ./Core/Src/signal_proc.o \
+./Core/Src/sim_test.o \
 ./Core/Src/ssd1306.o \
 ./Core/Src/ssd1306_fonts.o \
 ./Core/Src/stm32g4xx_hal_msp.o \
@@ -35,6 +37,7 @@ C_DEPS += \
 ./Core/Src/main.d \
 ./Core/Src/parkinson_logic.d \
 ./Core/Src/signal_proc.d \
+./Core/Src/sim_test.d \
 ./Core/Src/ssd1306.d \
 ./Core/Src/ssd1306_fonts.d \
 ./Core/Src/stm32g4xx_hal_msp.d \
@@ -51,7 +54,7 @@ Core/Src/%.o Core/Src/%.su Core/Src/%.cyclo: ../Core/Src/%.c Core/Src/subdir.mk
 clean: clean-Core-2f-Src
 
 clean-Core-2f-Src:
-	-$(RM) ./Core/Src/imu_driver.cyclo ./Core/Src/imu_driver.d ./Core/Src/imu_driver.o ./Core/Src/imu_driver.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/parkinson_logic.cyclo ./Core/Src/parkinson_logic.d ./Core/Src/parkinson_logic.o ./Core/Src/parkinson_logic.su ./Core/Src/signal_proc.cyclo ./Core/Src/signal_proc.d ./Core/Src/signal_proc.o ./Core/Src/signal_proc.su ./Core/Src/ssd1306.cyclo ./Core/Src/ssd1306.d ./Core/Src/ssd1306.o ./Core/Src/ssd1306.su ./Core/Src/ssd1306_fonts.cyclo ./Core/Src/ssd1306_fonts.d ./Core/Src/ssd1306_fonts.o ./Core/Src/ssd1306_fonts.su ./Core/Src/stm32g4xx_hal_msp.cyclo ./Core/Src/stm32g4xx_hal_msp.d ./Core/Src/stm32g4xx_hal_msp.o ./Core/Src/stm32g4xx_hal_msp.su ./Core/Src/stm32g4xx_it.cyclo ./Core/Src/stm32g4xx_it.d ./Core/Src/stm32g4xx_it.o ./Core/Src/stm32g4xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32g4xx.cyclo ./Core/Src/system_stm32g4xx.d ./Core/Src/system_stm32g4xx.o ./Core/Src/system_stm32g4xx.su
+	-$(RM) ./Core/Src/imu_driver.cyclo ./Core/Src/imu_driver.d ./Core/Src/imu_driver.o ./Core/Src/imu_driver.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/parkinson_logic.cyclo ./Core/Src/parkinson_logic.d ./Core/Src/parkinson_logic.o ./Core/Src/parkinson_logic.su ./Core/Src/signal_proc.cyclo ./Core/Src/signal_proc.d ./Core/Src/signal_proc.o ./Core/Src/signal_proc.su ./Core/Src/sim_test.cyclo ./Core/Src/sim_test.d ./Core/Src/sim_test.o ./Core/Src/sim_test.su ./Core/Src/ssd1306.cyclo ./Core/Src/ssd1306.d ./Core/Src/ssd1306.o ./Core/Src/ssd1306.su ./Core/Src/ssd1306_fonts.cyclo ./Core/Src/ssd1306_fonts.d ./Core/Src/ssd1306_fonts.o ./Core/Src/ssd1306_fonts.su ./Core/Src/stm32g4xx_hal_msp.cyclo ./Core/Src/stm32g4xx_hal_msp.d ./Core/Src/stm32g4xx_hal_msp.o ./Core/Src/stm32g4xx_hal_msp.su ./Core/Src/stm32g4xx_it.cyclo ./Core/Src/stm32g4xx_it.d ./Core/Src/stm32g4xx_it.o ./Core/Src/stm32g4xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32g4xx.cyclo ./Core/Src/system_stm32g4xx.d ./Core/Src/system_stm32g4xx.o ./Core/Src/system_stm32g4xx.su
 
 .PHONY: clean-Core-2f-Src
 
