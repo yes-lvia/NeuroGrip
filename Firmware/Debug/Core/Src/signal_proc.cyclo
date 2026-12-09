@@ -1,6 +1,0 @@
-../Core/Src/signal_proc.c:23:6:SignalProc_BufferInit	1
-../Core/Src/signal_proc.c:27:6:SignalProc_BufferPush	2
-../Core/Src/signal_proc.c:37:6:SignalProc_FsrFilterInit	1
-../Core/Src/signal_proc.c:41:7:SignalProc_FsrFilterUpdate	2
-../Core/Src/signal_proc.c:57:6:SignalProc_TremorFilterInit	1
-../Core/Src/signal_proc.c:61:7:SignalProc_TremorFilterUpdate	1

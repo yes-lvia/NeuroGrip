@@ -1,2 +1,0 @@
-../Core/Src/imu_driver.c:14:6:IMU_Init	40	static
-../Core/Src/imu_driver.c:45:6:IMU_ReadAll	64	static
