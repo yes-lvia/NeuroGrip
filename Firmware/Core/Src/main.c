@@ -2,16 +2,13 @@
 /**
   ******************************************************************************
   * @file           : main.c
-  * @brief          : Main program body
+  * @brief          : NeuroGrip - Fase 2: acquisizione sincrona a 200 Hz e fault handling
   ******************************************************************************
-  * @attention
   *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
+  * ISTRUZIONI: questo file riporta la struttura del main.c generato da CubeMX.
+  * Copiare nel proprio main.c SOLO il contenuto dei blocchi USER CODE.
+  * Le parti fuori dai blocchi USER CODE (in particolare SystemClock_Config)
+  * devono restare quelle generate da CubeMX.
   *
   ******************************************************************************
   */
@@ -27,7 +24,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "stdio.h"
+#include "string.h"
+#include "neurogrip_types.h"
+#include "acq_sync.h"
+#include "mpu6500.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -37,7 +38,22 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* LED di segnalazione (LD2 sulla scheda + 2 LED esterni) */
+#define LED_STATUS_PORT         GPIOA
+#define LED_STATUS_PIN          GPIO_PIN_5      /* LD2: lampeggio 1 Hz = OK, 5 Hz = fault attivo */
+#define LED_FSR_PORT            GPIOC
+#define LED_FSR_PIN             GPIO_PIN_0      /* acceso: FAULT_FSR_OPEN o FAULT_FSR_SHORT     */
+#define LED_I2C_PORT            GPIOC
+#define LED_I2C_PIN             GPIO_PIN_1      /* acceso: FAULT_IMU_I2C, FAULT_IMU_ID, FAULT_OLED_I2C */
 
+/* Pulsante utente B1 (PC13, livello alto quando premuto) */
+#define BUTTON_PORT             GPIOC
+#define BUTTON_PIN              GPIO_PIN_13
+#define BUTTON_STABLE_SAMPLES   4U              /* 4 campioni x 5 ms = 20 ms di antirimbalzo */
+
+#define HEARTBEAT_OK_SAMPLES    100U            /* toggle ogni 500 ms -> 1 Hz */
+#define HEARTBEAT_FAULT_SAMPLES 20U             /* toggle ogni 100 ms -> 5 Hz */
+#define PRINT_EVERY_SAMPLES     200U            /* una riga di debug al secondo */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -47,16 +63,15 @@
 
 /* Private variables ---------------------------------------------------------*/
 
-COM_InitTypeDef BspCOMInit;
-
 /* USER CODE BEGIN PV */
-
+static uint16_t last_faults = FAULT_NONE;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-
+static void Button_Task(void);
+static void Led_Task(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -72,7 +87,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  SensorPacket_t pkt;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -100,29 +115,52 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  /* USER CODE END 2 */
+  /* MPU-6500: tempo di avvio per l'accesso ai registri fino a 100 ms dall'accensione
+   * (product specification, Tab. 4 "Start-up time for register read/write") */
+  HAL_Delay(100);
 
-  /* Initialize led */
-  BSP_LED_Init(LED_GREEN);
+  printf("\r\nNeuroGrip - Fase 2: acquisizione sincrona 200 Hz\r\n");
 
-  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
-  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
-
-  /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
-  BspCOMInit.BaudRate   = 115200;
-  BspCOMInit.WordLength = COM_WORDLENGTH_8B;
-  BspCOMInit.StopBits   = COM_STOPBITS_1;
-  BspCOMInit.Parity     = COM_PARITY_NONE;
-  BspCOMInit.HwFlowCtl  = COM_HWCONTROL_NONE;
-  if (BSP_COM_Init(COM1, &BspCOMInit) != BSP_ERROR_NONE)
+  if (AcqSync_Init(&hadc1, &htim6, &hi2c1) != HAL_OK)
   {
-    Error_Handler();
+      /* Senza ADC o TIM6 non esiste base dei tempi: errore non recuperabile */
+      printf("Errore avvio ADC1/TIM6\r\n");
+      Error_Handler();
   }
+
+  printf("WHO_AM_I = 0x%02X, fault iniziali = 0x%04X\r\n",
+         MPU6500_GetWhoAmI(), AcqSync_GetActiveFaults());
+  printf("B1: abilita/disabilita il controllo FSR scollegato (prove con contatto)\r\n");
+  printf("k, fsr_raw, fsr_V, az_g, gz_dps, flags\r\n");
+
+  /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+      /* 1. Acquisizione: produce un pacchetto ogni 5 ms (ritorna subito se non c'e' un nuovo campione) */
+      if (AcqSync_Process())
+      {
+          /* Attivita' periodiche a 200 Hz, brevi e non bloccanti */
+          Button_Task();
+          Led_Task();
+      }
+
+      /* 2. Consumo dei pacchetti: nella Fase 3 qui si passano i campioni al modulo DSP */
+      while (AcqSync_GetPacket(&pkt))
+      {
+          /* DSP_PushSample(&pkt);   <- Fase 3 */
+
+          /* Debug: una riga breve al secondo. A 115200 baud ~35 caratteri richiedono ~3 ms:
+           * restano sotto Ts = 5 ms. Righe piu' lunghe o piu' frequenti causerebbero FAULT_DEADLINE. */
+          if ((pkt.sample_index % PRINT_EVERY_SAMPLES) == 0U)
+          {
+              printf("%lu,%u,%.2f,%.2f,%.1f,%04X\r\n",
+                     (unsigned long)pkt.sample_index, pkt.fsr_raw, pkt.fsr_voltage,
+                     pkt.accel_g[2], pkt.gyro_dps[2], pkt.fault_flags);
+          }
+      }
 
     /* USER CODE END WHILE */
 
@@ -137,47 +175,86 @@ int main(void)
   */
 void SystemClock_Config(void)
 {
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-
-  /** Configure the main internal regulator output voltage
-  */
-  HAL_PWREx_ControlVoltageScaling(PWR_REGULATOR_VOLTAGE_SCALE1_BOOST);
-
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV4;
-  RCC_OscInitStruct.PLL.PLLN = 85;
-  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
-  RCC_OscInitStruct.PLL.PLLR = RCC_PLLR_DIV2;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
-
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_4) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  /* Lasciare la funzione generata da CubeMX (HCLK = 170 MHz). */
 }
 
 /* USER CODE BEGIN 4 */
+
+/* printf su USART2 (come negli esempi del corso) */
+int _write(int file, char *ptr, int len)
+{
+    HAL_UART_Transmit(&huart2, (uint8_t *)ptr, len, HAL_MAX_DELAY);
+    return len;
+}
+
+/* Fine conversione ADC1 trasferita dal DMA: una chiamata ogni 5 ms (istante t_k) */
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
+{
+    AcqSync_AdcConvCpltCallback(hadc);
+}
+
+/* Overrun o errore DMA */
+void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
+{
+    AcqSync_AdcErrorCallback(hadc);
+}
+
+/* Antirimbalzo non bloccante: il pin e' letto una volta per campione (ogni 5 ms) e lo stato
+ * e' accettato quando resta uguale per BUTTON_STABLE_SAMPLES letture consecutive. */
+static void Button_Task(void)
+{
+    static GPIO_PinState last_read   = GPIO_PIN_RESET;
+    static GPIO_PinState last_stable = GPIO_PIN_RESET;
+    static uint8_t count = 0;
+    GPIO_PinState now = HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN);
+
+    if (now == last_read)
+    {
+        if (count < BUTTON_STABLE_SAMPLES)
+            count++;
+    }
+    else
+    {
+        count = 0;
+        last_read = now;
+    }
+
+    if ((count == BUTTON_STABLE_SAMPLES) && (now != last_stable))
+    {
+        last_stable = now;
+        if (now == GPIO_PIN_SET)            /* fronte di pressione */
+        {
+            uint8_t en = (uint8_t)!AcqSync_GetFsrContactExpected();
+            AcqSync_SetFsrContactExpected(en);
+            printf("Controllo FSR scollegato: %s\r\n", en ? "ON" : "OFF");
+        }
+    }
+}
+
+/* LED: LD2 lampeggia (1 Hz se tutto regolare, 5 Hz con fault attivi),
+ * LED esterni accesi in presenza dei rispettivi gruppi di fault. */
+static void Led_Task(void)
+{
+    static uint16_t hb_count = 0;
+    uint16_t faults = AcqSync_GetActiveFaults();
+    uint16_t hb_period = (faults != FAULT_NONE) ? HEARTBEAT_FAULT_SAMPLES : HEARTBEAT_OK_SAMPLES;
+
+    HAL_GPIO_WritePin(LED_FSR_PORT, LED_FSR_PIN, (faults & FAULT_MASK_FSR) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(LED_I2C_PORT, LED_I2C_PIN, (faults & FAULT_MASK_I2C) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+    if (++hb_count >= hb_period)
+    {
+        hb_count = 0;
+        HAL_GPIO_TogglePin(LED_STATUS_PORT, LED_STATUS_PIN);
+    }
+
+    /* Messaggio solo quando la bitmask cambia (evento raro: non pesa sul ciclo) */
+    if (faults != last_faults)
+    {
+        printf("FAULT 0x%04X -> 0x%04X\r\n", last_faults, faults);
+        last_faults = faults;
+    }
+}
 
 /* USER CODE END 4 */
 
@@ -195,7 +272,8 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
-#ifdef USE_FULL_ASSERT
+
+#ifdef  USE_FULL_ASSERT
 /**
   * @brief  Reports the name of the source file and the source line number
   *         where the assert_param error has occurred.
@@ -206,8 +284,6 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
