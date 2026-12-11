@@ -1,0 +1,12 @@
+../Core/Src/main.c:116:5:main	64	static
+../Core/Src/main.c:215:6:SystemClock_Config	4	static
+../Core/Src/main.c:223:5:_write	32	static
+../Core/Src/main.c:234:6:HAL_ADC_ConvCpltCallback	16	static
+../Core/Src/main.c:239:6:HAL_ADC_ErrorCallback	16	static
+../Core/Src/main.c:246:13:Csv_Send	24	static
+../Core/Src/main.c:262:13:Protocol_NextStep	168	static
+../Core/Src/main.c:291:13:Print_TestResult	88	static
+../Core/Src/main.c:315:13:Print_Report	64	static
+../Core/Src/main.c:329:13:Button_Task	16	static
+../Core/Src/main.c:356:13:Led_Task	16	static
+../Core/Src/main.c:388:6:Error_Handler	4	static,ignoring_inline_asm
