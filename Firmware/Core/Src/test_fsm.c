@@ -2,7 +2,8 @@
  * test_fsm.c
  *
  *  NeuroGrip - Fase 4
- *  Macchina a stati della visita, gestione del pulsante B1, LED di guida e schermate OLED.
+ *  Macchina a stati della visita, gestione del pulsante B1 e schermate OLED.
+ *  Aggiornamento: LED di guida rimosso; le indicazioni al paziente sono solo sul display.
  *  Aggiornamento RTC: eventi con data e ora (visit_log), orologio nella schermata iniziale,
  *  terza pagina del report con i dati della visita.
  */
@@ -54,11 +55,6 @@ static uint32_t btn_press_ticks = 0;
 /* ===========================================================================
  * Funzioni di supporto
  * ========================================================================= */
-
-static void guide_led(uint8_t on)
-{
-    HAL_GPIO_WritePin(FSM_GUIDE_LED_PORT, FSM_GUIDE_LED_PIN, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
-}
 
 /* Antirimbalzo a campionamento (5 ms) e classificazione breve/lunga.
  * L'evento breve e' generato al rilascio; quello lungo appena si supera la soglia. */
@@ -159,7 +155,6 @@ static void reset_visit(void)
     DSP_AbortTest();
     DSP_Init(NULL);
     AcqSync_SetFsrContactExpected(0);
-    guide_led(0);
     step = 0;
     attempts = 0;
     report_page = 0;
@@ -233,7 +228,7 @@ static void next_step(void)
 
 
 /* ===========================================================================
- * Prova in corso: indicazioni, LED di guida, controllo dei guasti
+ * Prova in corso: indicazioni sul display, controllo dei guasti
  * ========================================================================= */
 static void run_tick(NG_Hand_t h, NG_Test_t t)
 {
@@ -246,7 +241,6 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
     {
         DSP_AbortTest();
         AcqSync_SetFsrContactExpected(0);
-        guide_led(0);
         fault_snapshot = faults;
         printf("# FAULT 0x%04X: prova annullata\r\n", faults);
         VisitLog_Event("TEST_ABORT", (int8_t)h, (uint8_t)t);
@@ -254,18 +248,16 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
         return;
     }
 
-    /* 2. Indicazioni e LED di guida */
+    /* 2. Indicazioni al paziente (mostrate sul display) */
     switch (t)
     {
         case TEST_REST:
-            guide_led(1);
             cue = "MANO FERMA";
             break;
 
         case TEST_PINCH:
             if (ms < PINCH_SQUEEZE_START_MS)
             {
-                guide_led(0);
                 cue = "PREPARATI";
             }
             else if (ms < PINCH_RELEASE_MS)
@@ -273,26 +265,31 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
                 /* Il controllo "FSR scollegato" e' attivo solo mentre si deve stringere:
                  * a riposo la lettura vicina a 0 e' fisiologica */
                 if (ms == PINCH_SQUEEZE_START_MS)
+                {
                     AcqSync_SetFsrContactExpected(1);
-                guide_led(1);
+                    redraw = 1;                     /* indicazione aggiornata subito */
+                }
                 cue = "STRINGI";
             }
             else
             {
                 if (ms == PINCH_RELEASE_MS)
+                {
                     AcqSync_SetFsrContactExpected(0);
-                guide_led(0);
+                    redraw = 1;
+                }
                 cue = "RILASCIA";
             }
             break;
 
         case TEST_TAPPING:
         default:
-            if ((ms < TAP_BLINK_WINDOW_MS) || (ms + TAP_BLINK_WINDOW_MS >= total))
-                guide_led((uint8_t)(((ms / TAP_BLINK_HALF_MS) % 2U) == 0U));
+            if (ms < TAP_CUE_WINDOW_MS)
+                cue = "VIA!";
+            else if (ms + TAP_CUE_WINDOW_MS >= total)
+                cue = "STOP";
             else
-                guide_led(0);
-            cue = (ms + TAP_BLINK_WINDOW_MS >= total) ? "STOP" : "TAP AMPIO E VELOCE";
+                cue = "TAPPING";
             break;
     }
 
@@ -302,7 +299,6 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
         const HandMetrics_t *m = DSP_GetHandMetrics(h);
 
         AcqSync_SetFsrContactExpected(0);
-        guide_led(0);
         attempts++;
         last_valid = test_valid(m, t);
         VisitLog_Event("TEST_END", (int8_t)h, (uint8_t)t);
@@ -319,7 +315,6 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
 void FSM_Init(void)
 {
     DSP_Init(NULL);
-    guide_led(0);
     step = 0;
     attempts = 0;
     report_page = 0;

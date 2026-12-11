@@ -29,8 +29,7 @@
  * ------------------------------------------------------------------------- */
 #define FSM_BUTTON_PORT         GPIOC
 #define FSM_BUTTON_PIN          GPIO_PIN_13     /* B1: livello alto quando premuto      */
-#define FSM_GUIDE_LED_PORT      GPIOC
-#define FSM_GUIDE_LED_PIN       GPIO_PIN_2      /* LED di guida sul dorso della mano    */
+/* Aggiornamento: LED esterni rimossi. Le indicazioni al paziente sono solo sul display OLED. */
 
 /* ---------------------------------------------------------------------------
  * Temporizzazioni [campioni da 5 ms]
@@ -42,13 +41,12 @@
 #define UI_REFRESH_TICKS        FSM_MS(100)     /* aggiornamento OLED a 10 Hz            */
 #define MAX_ATTEMPTS            2U              /* tentativi per prova non valida        */
 
-/* Prova 2: finestra di presa guidata dal LED */
-#define PINCH_SQUEEZE_START_MS  2000U           /* LED acceso: stringere                 */
-#define PINCH_RELEASE_MS        7000U           /* LED spento: rilasciare                */
+/* Prova 2: finestra di presa guidata dal display */
+#define PINCH_SQUEEZE_START_MS  2000U           /* "STRINGI"                             */
+#define PINCH_RELEASE_MS        7000U           /* "RILASCIA"                            */
 
-/* Prova 3: lampeggio iniziale e finale */
-#define TAP_BLINK_WINDOW_MS     600U
-#define TAP_BLINK_HALF_MS       100U            /* 5 Hz                                  */
+/* Prova 3: durata delle indicazioni "VIA!" e "STOP" */
+#define TAP_CUE_WINDOW_MS       600U
 
 /* Guasti che interrompono una prova (l'OLED non e' necessario alla misura) */
 #define FSM_ABORT_FAULTS        (FAULT_MASK_FSR | FAULT_IMU_I2C | FAULT_IMU_ID | FAULT_ADC)

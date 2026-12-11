@@ -20,8 +20,11 @@
   *   AcqSync_Process  lettura IMU (~0.5 ms) + costruzione del pacchetto
   *   DSP              filtri e biomarcatori (decine di us)
   *   OLED_Task        al massimo una pagina del display (~3 ms)
-  *   FSM_Update       pulsante, stati, LED di guida, disegno nel framebuffer
-  *   Led_Task         LED di stato e di guasto
+  *   FSM_Update       pulsante, stati, disegno nel framebuffer
+  *   Status_Task      LED LD2 della scheda e messaggi di guasto sulla UART
+  *
+  * Aggiornamento: i LED esterni (PC0, PC2, PC3) sono stati rimossi. Resta solo LD2,
+  * gia' montato sulla Nucleo, che non richiede collegamenti.
   *
   ******************************************************************************
   */
@@ -55,15 +58,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* LED di stato e di guasto (Fase 2) */
+/* LED di stato LD2 della Nucleo (nessun LED esterno) */
 #define LED_STATUS_PORT         GPIOA
 #define LED_STATUS_PIN          GPIO_PIN_5      /* LD2 */
-#define LED_FSR_PORT            GPIOC
-#define LED_FSR_PIN             GPIO_PIN_0
-#define LED_I2C_PORT            GPIOC
-#define LED_I2C_PIN             GPIO_PIN_3      /* Fase 4: spostato da PC1 a PC3 (CN7-37).
-                                                 * PC1 esce su CN7-36, pin condiviso con PB9
-                                                 * (SDA) tramite i ponticelli SB34/SB35 (UM2505) */
 
 #define HEARTBEAT_OK_SAMPLES    100U
 #define HEARTBEAT_FAULT_SAMPLES 20U
@@ -83,8 +80,6 @@
 
 /* Private variables ---------------------------------------------------------*/
 
-COM_InitTypeDef BspCOMInit;
-
 /* USER CODE BEGIN PV */
 static uint16_t last_faults = FAULT_NONE;
 static char     csv_buf[CSV_BUF_LEN];
@@ -95,7 +90,7 @@ static uint8_t  uart_rx_byte;       /* byte ricevuto in interrupt (comandi SETTI
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-static void Led_Task(void);
+static void Status_Task(void);
 static void Csv_Send(const SensorPacket_t *pkt);
 /* USER CODE END PFP */
 
@@ -140,7 +135,7 @@ int main(void)
   MX_I2C1_Init();
   MX_TIM6_Init();
   MX_USART2_UART_Init();
-  MX_I2C3_Init();
+  MX_I2C3_Init();                   /* generata da CubeMX dopo l'attivazione di I2C3 */
   /* USER CODE BEGIN 2 */
 
   HAL_Delay(100);     /* avvio MPU-6500 e SSD1306 dopo l'accensione */
@@ -156,7 +151,7 @@ int main(void)
   }
   else
   {
-      printf("OLED non rilevato: si prosegue con LED e UART\r\n");
+      printf("OLED non rilevato: si prosegue con la sola UART\r\n");
   }
 
   /* RTC DS1307 su I2C3 e ricezione dei comandi dal PC (prima dell'avvio del campionamento) */
@@ -176,23 +171,6 @@ int main(void)
   FSM_Init();
 
   /* USER CODE END 2 */
-
-  /* Initialize led */
-  BSP_LED_Init(LED_GREEN);
-
-  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
-  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
-
-  /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
-  BspCOMInit.BaudRate   = 115200;
-  BspCOMInit.WordLength = COM_WORDLENGTH_8B;
-  BspCOMInit.StopBits   = COM_STOPBITS_1;
-  BspCOMInit.Parity     = COM_PARITY_NONE;
-  BspCOMInit.HwFlowCtl  = COM_HWCONTROL_NONE;
-  if (BSP_COM_Init(COM1, &BspCOMInit) != BSP_ERROR_NONE)
-  {
-    Error_Handler();
-  }
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -232,7 +210,7 @@ int main(void)
           /* 3. Invio di al massimo una pagina del display (se un frame e' in corso) */
           page_sent = OLED_Task();
 
-          /* 4. Macchina a stati: pulsante, LED di guida e disegno di una nuova schermata.
+          /* 4. Macchina a stati: pulsante e disegno di una nuova schermata.
            *    Il disegno e' consentito solo nei campioni in cui non e' stata inviata una pagina,
            *    cosi' le due operazioni piu' lunghe non si sommano nello stesso periodo Ts. */
           FSM_Update(page_sent == 0U);
@@ -240,8 +218,8 @@ int main(void)
           /* 5. Comandi dal PC (SETTIME / GETTIME), rifiutati durante una prova */
           VisitLog_ProcessCommands(FSM_GetState() != FSM_RUN);
 
-          /* 6. LED di stato e di guasto */
-          Led_Task();
+          /* 6. LD2 e messaggi di guasto */
+          Status_Task();
       }
 
     /* USER CODE END WHILE */
@@ -257,44 +235,7 @@ int main(void)
   */
 void SystemClock_Config(void)
 {
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-
-  /** Configure the main internal regulator output voltage
-  */
-  HAL_PWREx_ControlVoltageScaling(PWR_REGULATOR_VOLTAGE_SCALE1_BOOST);
-
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV4;
-  RCC_OscInitStruct.PLL.PLLN = 85;
-  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
-  RCC_OscInitStruct.PLL.PLLR = RCC_PLLR_DIV2;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
-
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_4) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  /* Lasciare la funzione generata da CubeMX (HCLK = 170 MHz). */
 }
 
 /* USER CODE BEGIN 4 */
@@ -353,16 +294,12 @@ static void Csv_Send(const SensorPacket_t *pkt)
 }
 
 /* LD2: acceso fisso durante una prova, lampeggio 1 Hz a riposo, 5 Hz con guasti attivi.
- * LED esterni PC0 (FSR) e PC3 (I2C) accesi in presenza dei rispettivi guasti.
- * Aggiornamento RTC: PC3 si accende anche se il DS1307 non e' disponibile (FAULT_RTC). */
-static void Led_Task(void)
+ * Ogni cambiamento della bitmask dei guasti viene trasmesso sulla UART (e salvato dal logger). */
+static void Status_Task(void)
 {
     static uint16_t hb_count = 0;
     uint16_t faults = AcqSync_GetActiveFaults() | (VisitLog_RtcOk() ? 0U : FAULT_RTC);
     uint16_t hb_period = (faults != FAULT_NONE) ? HEARTBEAT_FAULT_SAMPLES : HEARTBEAT_OK_SAMPLES;
-
-    HAL_GPIO_WritePin(LED_FSR_PORT, LED_FSR_PIN, (faults & FAULT_MASK_FSR) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(LED_I2C_PORT, LED_I2C_PIN, (faults & (FAULT_MASK_I2C | FAULT_RTC)) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 
     if ((FSM_GetState() == FSM_RUN) && ((faults & (uint16_t)~FAULT_RTC) == FAULT_NONE))
     {
@@ -396,14 +333,8 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
-#ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
+
+#ifdef  USE_FULL_ASSERT
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */

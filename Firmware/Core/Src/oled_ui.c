@@ -4,6 +4,7 @@
  *  NeuroGrip - Fase 4
  *  Driver SSD1306 128x64 (I2C, HAL) con invio a pagine e schermate dell'interfaccia.
  *  Aggiornamento RTC: data e ora nella schermata iniziale, pagina 3/3 del report (dati visita).
+ *  Aggiornamento LED: le indicazioni al paziente sono in caratteri grandi nella schermata live.
  *
  *  Riferimenti: datasheet SSD1306 rev. 1.1 (par. 8.1.5 interfaccia I2C, cap. 10 comandi)
  *  e application note SSD1306 rev. 0.4 (Fig. 2, sequenza di inizializzazione).
@@ -332,21 +333,21 @@ void UI_Instructions(NG_Hand_t hand, NG_Test_t test)
             line(2, "Braccio appoggiato,");
             line(3, "mano rilassata,");
             line(4, "dita ferme. 10 s");
-            line(5, "LED acceso: fermo");
+            line(5, "Display: MANO FERMA");
             break;
         case TEST_PINCH:
             line(2, "Indice contro pollice");
-            line(3, "LED acceso: STRINGI");
+            line(3, "Display STRINGI:");
             line(4, "forte e mantieni.");
-            line(5, "LED spento: RILASCIA");
-            line(6, "subito. 10 s");
+            line(5, "Display RILASCIA:");
+            line(6, "apri subito. 10 s");
             break;
         case TEST_TAPPING:
             line(2, "Batti indice/pollice");
             line(3, "piu' ampio e veloce");
             line(4, "possibile per 15 s.");
-            line(5, "LED lampeggiante:");
-            line(6, "inizio e fine prova");
+            line(5, "Display VIA!: inizia");
+            line(6, "Display STOP: fine");
             break;
         default:
             break;
@@ -377,18 +378,21 @@ void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total
     snprintf(buf, sizeof(buf), "P%u %s", (unsigned)test, test_name(test));
     header(buf, hand_name(hand));
 
-    /* Tempo residuo in grande */
+    /* Tempo residuo */
     snprintf(buf, sizeof(buf), "%2lu s", (unsigned long)left_s);
-    OLED_DrawString(28, 12, buf, 3, 1);
+    OLED_DrawString(40, 11, buf, 2, 1);
 
     /* Barra di avanzamento */
-    OLED_DrawRect(0, 36, 128, 8, 1);
+    OLED_DrawRect(0, 27, 128, 7, 1);
     if (bar_w > 124) bar_w = 124;
-    OLED_FillRect(2, 38, bar_w, 4, 1);
+    OLED_FillRect(2, 29, bar_w, 3, 1);
 
-    /* Indicazione per il paziente */
+    /* Indicazione per il paziente in caratteri doppi (fino a 10 caratteri) */
     if (cue != NULL)
-        OLED_DrawString((int16_t)((128 - (int16_t)(strlen(cue) * OLED_CHAR_W)) / 2), 46, cue, 1, 1);
+    {
+        uint8_t sc = (strlen(cue) <= 10U) ? 2U : 1U;
+        OLED_DrawString((int16_t)((128 - (int16_t)(strlen(cue) * OLED_CHAR_W * sc)) / 2), 38, cue, sc, 1);
+    }
 
     /* Stato sensori */
     if (fsr_v < 0.0f)
