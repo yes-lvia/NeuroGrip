@@ -2,16 +2,17 @@
  * acq_sync.h
  *
  *  NeuroGrip - Fase 2
- *  Acquisizione sincrona a 200 Hz (TIM6 -> TRGO -> ADC1 -> DMA), lettura IMU, controllo OLED,
- *  costruzione dei pacchetti SensorPacket_t, fault handling e ring buffer verso la Fase 3.
+ *  Acquisizione sincrona a 200 Hz (TIM6 -> TRGO -> ADC1 -> DMA circolare), lettura IMU,
+ *  controllo OLED, costruzione del pacchetto SensorPacket_t e gestione dei guasti.
+ *  Stessa catena dell'esempio UART_BiosignalMonitoring del corso.
  *
  *  Schema temporale (un ciclo ogni Ts = 5 ms):
  *   t_k   : update event di TIM6 -> TRGO avvia in hardware la conversione ADC1 (nessuna ISR del timer)
  *   +6 us : fine conversione (247.5 + 12.5 cicli a 42.5 MHz), il DMA (circolare) copia il risultato
  *           in memoria -> HAL_ADC_ConvCpltCallback
- *           (ISR breve: salva raw, tempo e indice, alza tick_pending)
- *   main  : AcqSync_Process() vede tick_pending, legge l'IMU via I2C (fuori dall'ISR),
- *           valuta i fault, costruisce il pacchetto e lo inserisce nel ring buffer.
+ *           (ISR breve: salva raw, tempo e indice, alza il flag sample_ready)
+ *   main  : AcqSync_Process() vede il flag, legge l'IMU via I2C (fuori dall'ISR),
+ *           valuta i guasti e prepara il pacchetto, letto subito dopo con AcqSync_GetPacket().
  */
 
 #ifndef INC_ACQ_SYNC_H_
@@ -34,31 +35,28 @@
 #define FSR_R_PULLDOWN              10000.0f    /* [Ohm]                                  */
 #define FSR_ADC_MIN_VALID           15U         /* sotto: possibile circuito aperto       */
 #define FSR_ADC_MAX_VALID           4080U       /* sopra: possibile cortocircuito         */
+
+/* Contatori di persistenza: stessa logica del debounce del pulsante (teoria, p. 57).
+ * Un valore fuori soglia diventa guasto solo se resta tale per N campioni consecutivi. */
 #define FSR_OPEN_PERSIST_SAMPLES    400U        /* 2 s: tollera i rilasci del finger tapping */
 #define FSR_SHORT_PERSIST_SAMPLES   40U         /* 200 ms                                 */
 #define FSR_CLEAR_SAMPLES           20U         /* 100 ms di valori validi per azzerare   */
 
 /* ---------------------------------------------------------------------------
- * Parametri I2C / OLED / temporizzazione
+ * Parametri I2C / OLED
  * ------------------------------------------------------------------------- */
 #define OLED_I2C_ADDR               (0x3CU << 1)
 #define OLED_I2C_TIMEOUT_MS         2U
 #define OLED_CHECK_PERIOD_SAMPLES   200U        /* controllo presenza OLED ogni 1 s       */
 #define OLED_MAX_CONSEC_ERR         3U
-#define I2C_RECOVERY_INTERVAL_MS    1000U       /* al massimo un tentativo di recupero al secondo */
-#define ADC_STALL_TIMEOUT_MS        (4U * NG_TS_MS)  /* nessun campione per 20 ms -> FAULT_ADC */
+#define IMU_RETRY_INTERVAL_MS       1000U       /* nuovo tentativo di MPU6500_Init al secondo */
 
-/* ---------------------------------------------------------------------------
- * Ring buffer dei pacchetti (produttore e consumatore girano entrambi nel main loop)
- * ------------------------------------------------------------------------- */
-#define ACQ_RING_SIZE               64U         /* 64 pacchetti = 320 ms di segnale       */
-
+/* Statistiche della qualita' dell'acquisizione (mostrate nel report) */
 typedef struct
 {
     uint32_t missed_samples;    /* campioni non serviti entro Ts (FAULT_DEADLINE) */
-    uint32_t dropped_packets;   /* pacchetti scartati per ring buffer pieno       */
-    uint32_t i2c_recoveries;    /* tentativi di recupero del bus I2C              */
-    uint32_t adc_restarts;      /* riavvii della catena ADC + DMA                 */
+    uint32_t imu_reinit;        /* tentativi di reinizializzazione dell'IMU      */
+    uint32_t adc_restarts;      /* riavvii della catena ADC + DMA dopo un errore  */
 } AcqSync_Stats_t;
 
 /* Inizializzazione: IMU, controllo OLED, calibrazione ADC, avvio ADC1 DMA e TIM6.
@@ -70,7 +68,7 @@ HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim,
  * pacchetto (quindi una volta ogni 5 ms), 0 altrimenti. */
 uint8_t  AcqSync_Process(void);
 
-/* Estrae il pacchetto piu' vecchio dal ring buffer. Restituisce 1 se disponibile. */
+/* Copia l'ultimo pacchetto prodotto. Restituisce 1 se il pacchetto e' nuovo. */
 uint8_t  AcqSync_GetPacket(SensorPacket_t *pkt);
 
 /* Bitmask dei fault attivi (persistenti), indipendente dal singolo pacchetto. */
@@ -80,10 +78,9 @@ uint16_t AcqSync_GetActiveFaults(void);
  * (prova 2 pinza/rilascio, prova 3 finger tapping). Durante la prova 1 (tremore a riposo)
  * la lettura a vuoto e' fisiologicamente vicina a 0 e non va interpretata come guasto. */
 void     AcqSync_SetFsrContactExpected(uint8_t enable);
-uint8_t  AcqSync_GetFsrContactExpected(void);
 
 /* Restituisce 1 (una sola volta) quando l'OLED torna raggiungibile dopo un guasto:
- * il driver del display (Fase 4) dovra' rinviare la sequenza di inizializzazione. */
+ * il driver del display deve rinviare la sequenza di inizializzazione. */
 uint8_t  AcqSync_OledNeedsReinit(void);
 
 void     AcqSync_GetStats(AcqSync_Stats_t *stats);
@@ -92,9 +89,7 @@ void     AcqSync_GetStats(AcqSync_Stats_t *stats);
 void     AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc);
 void     AcqSync_AdcErrorCallback(ADC_HandleTypeDef *hadc);
 
-/* Conversioni FSR */
-float    FSR_RawToVoltage(uint16_t raw);            /* [V]                               */
-float    FSR_VoltageToResistance(float voltage);    /* [Ohm]                             */
-float    FSR_VoltageToConductance(float voltage);   /* [uS], indice di forza relativa    */
+/* Conversione FSR: valore ADC -> tensione sul partitore [V] */
+float    FSR_RawToVoltage(uint16_t raw);
 
 #endif /* INC_ACQ_SYNC_H_ */

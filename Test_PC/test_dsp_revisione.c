@@ -13,7 +13,7 @@
  *     (atteso: RMS = 0.05 / sqrt(2) = 0.035 g e 5 Hz in entrambi i casi);
  *   - prova 2: presa a 2 V, rilascio esponenziale (tau = 50 ms) con ritardo variabile dopo
  *     il comando "RILASCIA" (attesa: latenza = ritardo + ~20 ms di ritardo del filtro LP;
- *     tempo 90% -> 10% = tau * ln 9 = 110 ms); rilascio anticipato -> prova non valida;
+ *     tempo 90% -> 10% = tau * ln 9 = 110 ms; risoluzione 5 ms); rilascio anticipato -> non valida;
  *   - prova 3: tapping a 4 Hz con calo di ampiezza del 40%, senza e con calo di frequenza del 30%.
  */
 
@@ -37,6 +37,18 @@ static double tap_freq_drop   = 0.0;    /* calo relativo di frequenza nei 15 s *
 
 static void run_test(NG_Test_t t, void (*gen)(double, SensorPacket_t *))
 {
+    /* 3 s di conto alla rovescia prima della prova: come sul dispositivo, i filtri elaborano
+     * gia' i campioni e il transitorio iniziale (gravita' sugli assi) si esaurisce */
+    for (uint32_t n = 0; n < 600U; n++)
+    {
+        SensorPacket_t p;
+        memset(&p, 0, sizeof(p));
+        p.sample_index = sample_idx++;
+        gen(0.0, &p);
+        p.fsr_voltage = 0.0f;
+        (void)DSP_ProcessPacket(&p);
+    }
+
     DSP_StartTest(HAND_RIGHT, t);
     for (uint32_t n = 0; n < 20000U; n++)
     {

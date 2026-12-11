@@ -2,30 +2,9 @@
 /**
   ******************************************************************************
   * @file           : main.c
-  * @brief          : NeuroGrip - integrazione Fasi 2, 3 e 4 + aggiornamento RTC/registrazione
+  * @brief          : NeuroGrip
   ******************************************************************************
-  *
-  * ISTRUZIONI: sostituire il contenuto dei blocchi USER CODE del main.c con quello
-  * di questo file. Le parti fuori dai blocchi USER CODE (SystemClock_Config compresa)
-  * restano quelle generate da CubeMX.
-  *
-  * Aggiornamento RTC e registrazione su PC:
-  *  - DS1307 su I2C3 (PC8/PC9, 100 kHz): data e ora degli eventi della visita (visit_log);
-  *  - streaming CSV attivo (CSV_ENABLE 1): il PC registra la visita con
-  *    PC_tools/neurogrip_logger.py, che sincronizza anche l'orologio (comando SETTIME);
-  *  - ricezione comandi UART in interrupt (HAL_UART_Receive_IT, un byte alla volta).
-  *
-  * Ciclo principale: tutte le attivita' sono eseguite una volta per campione (5 ms),
-  * subito dopo l'arrivo del pacchetto; nessuna chiamata supera Ts:
-  *   AcqSync_Process  lettura IMU (~0.5 ms) + costruzione del pacchetto
-  *   DSP              filtri e biomarcatori (decine di us)
-  *   OLED_Task        al massimo una pagina del display (~3 ms)
-  *   FSM_Update       pulsante, stati, disegno nel framebuffer
-  *   Status_Task      LED LD2 della scheda e messaggi di guasto sulla UART
-  *
-  * Aggiornamento: i LED esterni (PC0, PC2, PC3) sono stati rimossi. Resta solo LD2,
-  * gia' montato sulla Nucleo, che non richiede collegamenti.
-  *
+
   ******************************************************************************
   */
 /* USER CODE END Header */
@@ -65,8 +44,10 @@
 #define HEARTBEAT_OK_SAMPLES    100U
 #define HEARTBEAT_FAULT_SAMPLES 20U
 
-/* Streaming CSV (Fase 3). Richiede USART2 a 921600 baud, TX in DMA e interrupt USART2 nel .ioc.
- * Aggiornamento: attivo, perche' la registrazione della visita avviene sul PC. */
+/* Streaming CSV: richiede la configurazione della USART2 a 921600 baud, la trasmissione
+mediante DMA e l'abilitazione degli interrupt USART2 nel file .ioc.
+La funzionalità è attiva, poiché la registrazione dei dati relativi
+alla visita viene gestita direttamente dal PC. */
 #define CSV_ENABLE              0U
 #define CSV_DECIMATION          1U
 #define CSV_BUF_LEN             128U
@@ -86,7 +67,7 @@ COM_InitTypeDef BspCOMInit;
 static uint16_t last_faults = FAULT_NONE;
 static char     csv_buf[CSV_BUF_LEN];
 static uint32_t csv_dropped = 0;
-static uint8_t  uart_rx_byte;       /* byte ricevuto in interrupt (comandi SETTIME / GETTIME) */
+static uint8_t  uart_rx_byte;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -144,8 +125,7 @@ int main(void)
 
   printf("\r\nNeuroGrip - Fase 4\r\n");
 
-  /* OLED: inizializzazione e pulizia della RAM del display PRIMA di avviare il campionamento
-   * (l'invio completo bloccante, ~25 ms, e' ammesso solo qui) */
+  /* OLED: inizializzazione e pulizia della RAM del display prima di avviare il campionamento */
   if (OLED_Init(&hi2c1) == HAL_OK)
   {
       OLED_Clear();
@@ -153,7 +133,7 @@ int main(void)
   }
   else
   {
-      printf("OLED non rilevato: si prosegue con la sola UART\r\n");
+      printf("OLED non rilevato\r\n");
   }
 
   /* RTC DS1307 su I2C3 e ricezione dei comandi dal PC (prima dell'avvio del campionamento) */
@@ -161,7 +141,7 @@ int main(void)
       printf("# DS1307 assente o ora non impostata: usare SETTIME o neurogrip_logger.py\r\n");
   HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
 
-  /* Avvio dell'acquisizione a 200 Hz (Fase 2) */
+  /* Avvio dell'acquisizione a 200 Hz */
   if (AcqSync_Init(&hadc1, &htim6, &hi2c1) != HAL_OK)
   {
       printf("Errore avvio ADC1/TIM6\r\n");
@@ -169,7 +149,7 @@ int main(void)
   }
   printf("WHO_AM_I = 0x%02X, fault = 0x%04X\r\n", MPU6500_GetWhoAmI(), AcqSync_GetActiveFaults());
 
-  /* Macchina a stati della visita (inizializza anche il DSP della Fase 3) */
+  /* Macchina a stati della visita */
   FSM_Init();
 
   /* USER CODE END 2 */
@@ -180,7 +160,7 @@ int main(void)
   /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
 
-  /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
+  /* Initialize COM1 port */
   BspCOMInit.BaudRate   = 115200;
   BspCOMInit.WordLength = COM_WORDLENGTH_8B;
   BspCOMInit.StopBits   = COM_STOPBITS_1;
@@ -198,7 +178,7 @@ int main(void)
       /* Un'iterazione utile ogni 5 ms: AcqSync_Process restituisce 1 quando il pacchetto e' pronto */
       if (AcqSync_Process())
       {
-          /* 1. DSP (Fase 3) */
+          /* 1. DSP */
           while (AcqSync_GetPacket(&pkt))
           {
               NG_DspState_t st = DSP_ProcessPacket(&pkt);
@@ -210,7 +190,7 @@ int main(void)
                       DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
                       printf("%s", csv_buf);
                   }
-                  /* anche l'ultimo campione della prova (transizione RUNNING -> DONE) */
+
                   if (((st == DSP_RUNNING) || ((st == DSP_DONE) && (dsp_prev == DSP_RUNNING))) &&
                       ((pkt.sample_index % CSV_DECIMATION) == 0U))
                       Csv_Send(&pkt);
@@ -218,7 +198,7 @@ int main(void)
               dsp_prev = st;
           }
 
-          /* 2. OLED: riattivazione dopo un guasto e sospensione se assente */
+          /* OLED: riattivazione dopo un guasto e sospensione se assente */
           if (AcqSync_OledNeedsReinit())
           {
               OLED_Init(&hi2c1);
@@ -226,18 +206,18 @@ int main(void)
           }
           OLED_SetEnabled((AcqSync_GetActiveFaults() & FAULT_OLED_I2C) == 0U);
 
-          /* 3. Invio di al massimo una pagina del display (se un frame e' in corso) */
+          /*   Invio di una pagina del display (se un frame e' in corso) */
           page_sent = OLED_Task();
 
-          /* 4. Macchina a stati: pulsante e disegno di una nuova schermata.
+          /*    Macchina a stati: pulsante e disegno di una nuova schermata.
            *    Il disegno e' consentito solo nei campioni in cui non e' stata inviata una pagina,
-           *    cosi' le due operazioni piu' lunghe non si sommano nello stesso periodo Ts. */
+           *    cosi' le due operazioni piu' lunghe non si sommino nello stesso periodo Ts. */
           FSM_Update(page_sent == 0U);
 
-          /* 5. Comandi dal PC (SETTIME / GETTIME), rifiutati durante una prova */
+          /*   Comandi dal PC rifiutati durante una prova */
           VisitLog_ProcessCommands(FSM_GetState() != FSM_RUN);
 
-          /* 6. LD2 e messaggi di guasto */
+          /*   Messaggi di guasto */
           Status_Task();
       }
 
@@ -296,7 +276,6 @@ void SystemClock_Config(void)
 
 /* USER CODE BEGIN 4 */
 
-/* printf su USART2: attende (al massimo UART_WAIT_MS) la fine di un eventuale invio CSV in DMA */
 int _write(int file, char *ptr, int len)
 {
     uint32_t t0 = HAL_GetTick();
@@ -389,6 +368,7 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
+
 #ifdef USE_FULL_ASSERT
 /**
   * @brief  Reports the name of the source file and the source line number

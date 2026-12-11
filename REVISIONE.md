@@ -5,7 +5,7 @@ dispense di teoria (WHD_finale_teoria.pdf, numeri di pagina del PDF) ed esempi s
 (GPIO, EXTI, TIM_PWM, ADC Poll/IT/DMA, UART, I2C).
 
 Il progetto corretto compila senza errori e senza warning (`arm-none-eabi-gcc`, `-Wall -Wextra`).
-Con ottimizzazione `-Os`: flash ~62 kB su 512 kB, RAM ~25 kB su 128 kB.
+Con ottimizzazione `-Os`: flash ~54 kB su 512 kB, RAM ~30 kB su 128 kB.
 
 ---
 
@@ -53,16 +53,17 @@ Inoltre un rilascio anticipato (prima del comando) veniva accettato come prova v
 
 Correzione:
 - riferimento = livello di mantenimento (media dei 0.5 s prima del comando), invece del picco;
-- **latenza** = dal comando "RILASCIA" (campione 1400) alla discesa sotto il 90% del mantenimento;
+- **latenza** = dal comando "RILASCIA" (campione 1400) al primo campione sotto il 90% del mantenimento
+  (risoluzione Ts = 5 ms);
 - tempo di rilascio 90% → 10% mantenuto come biomarcatore aggiuntivo;
 - forza già sotto il 90% al momento del comando → prova non valida (rilascio anticipato);
 - instabilità isometrica calcolata nella finestra di mantenimento fino al comando, in % del mantenimento.
 
 | Rilascio dopo il comando | Originale (unico valore) | Corretto: latenza / rilascio |
 |---|---|---|
-| 150 ms | 111.8 ms | 168.7 ms / 110.9 ms |
-| 300 ms | 112.2 ms | 318.4 ms / 111.2 ms |
-| 450 ms | 112.0 ms | 468.5 ms / 111.1 ms |
+| 150 ms | 111.8 ms | 170 ms / 110 ms |
+| 300 ms | 112.2 ms | 320 ms / 110 ms |
+| 450 ms | 112.0 ms | 470 ms / 110 ms |
 | 500 ms **prima** del comando | valida | non valida |
 
 La latenza misurata comprende due ritardi costanti, uguali per le due mani (l'indice di asimmetria
@@ -103,53 +104,49 @@ Servono almeno 7 colpi validi.
    sia al `.ioc` sia ai file generati, quindi la rigenerazione non deve produrre differenze sostanziali.
    Controllare in particolare il valore di Timing di I2C3 calcolato da CubeMX (Standard mode).
 2. Ponticello JP7 della Nucleo non inserito: collega PB8-BOOT0 (I2C1_SCL) verso massa.
-3. File citati nei commenti ma assenti nello zip: `PC_tools/neurogrip_logger.py`,
-   `tools/design_filters.py`, `tools/test_dsp_host.c`, `tools/risposta_filtri.png`.
+3. Impostazione dell'ora del DS1307: `VLOG_SET_TIME = 1` in `visit_log.h` con data e ora correnti,
+   una programmazione, poi `VLOG_SET_TIME = 0` e nuova programmazione (come in `I2C_RTC_1`).
+   Il comando `SETTIME` non esiste più: se lo script di registrazione sul PC lo invia, va tolto.
+4. File citati nei commenti ma assenti nello zip: `tools/design_filters.py`, `tools/test_dsp_host.c`,
+   `tools/risposta_filtri.png`.
 
 ---
 
-## 5. Complessità rispetto agli esercizi svolti in aula
+## 5. Semplificazioni applicate per l'allineamento al corso
 
-Righe non vuote di codice scritto a mano (esclusi i file generati da CubeMX):
+Righe non vuote di codice scritto a mano: da circa 3400 a circa 3100. Esercizi: 30–140 righe.
 
-| Modulo NeuroGrip | Righe | Esercizio più vicino | Righe |
+| # | Elemento | Prima | Dopo |
 |---|---|---|---|
-| `neurogrip_dsp` | ~810 | – (teoria p. 293–305) | – |
-| `oled_ui` (driver SSD1306 + schermate) | ~570 | – | – |
-| `test_fsm` | ~450 | `button.c` (debounce) | 40 |
-| `acq_sync` | ~440 | `biosignal.c` (TIM6 + ADC + DMA) | 90 |
-| `mpu6500` | ~270 | `ds1307.c` | 138 |
-| `dsp_filters` | ~250 | – (teoria p. 296–297) | – |
-| `visit_log` | ~200 | `UART_MessExchange` | – |
-| `ds1307` | ~180 | `ds1307.c` (tre modifiche dichiarate) | 138 |
-| `main.c` (USER CODE) | ~165 | `main.c` esempi | 34–61 |
+| 1 | Recupero del bus I2C | `I2C_BusRecovery`: 9 impulsi di clock in GPIO, STOP, reinizializzazione della periferica | Rimosso. Dopo 3 letture fallite consecutive: `FAULT_IMU_I2C`, prova annullata, nuovo `MPU6500_Init()` una volta al secondo (sensore ricollegato → riconfigurato) |
+| 2 | Ring buffer da 64 pacchetti | produttore e consumatore nello stesso ciclo | Una variabile `SensorPacket_t` e un flag; rimossi `FAULT_RING_FULL` e il contatore dei pacchetti scartati |
+| 3 | Lettura del flag BUSY | `__HAL_I2C_GET_FLAG` prima di ogni transazione | Solo funzioni HAL con timeout, come nel driver `ds1307` del corso |
+| 4 | Gestione guasti | 9 bit, persistenza, watchdog ADC | Rimossi watchdog ADC e `FAULT_RING_FULL`; l'errore ADC è gestito solo dalla callback di overrun (p. 181) |
+| 5 | Comandi UART | `SETTIME`/`GETTIME` con `HAL_UART_Receive_IT`, `sscanf`, giorno della settimana con il metodo di Sakamoto | Rimossi. Ora impostata una volta con `VLOG_SET_TIME`, come in `I2C_RTC_1` |
+| 6a | Picchi del tapping | rilevatore online con isteresi (0.50/0.25 V) e tempo refrattario; filtro di "fusione" sul giroscopio | Segnale memorizzato (15 s) e analizzato alla fine: soglia relativa th = TH·(max − min) + min, picco = massimo locale sopra soglia (p. 300–301); distanza minima 120 ms tra due picchi |
+| 6b | Attraversamenti dello zero | con banda morta | semplice cambio di segno del segnale filtrato |
+| 6c | Interpolazione sotto-campione | latenza e rilascio con frazioni di campione | risoluzione Ts = 5 ms |
+| 6d | Inizializzazione dei biquad | stato di regime calcolato a ogni prova | linea di ritardo a zero (come `arm_biquad_cascade_df2T_init_f32`); i filtri elaborano tutti i campioni dall'accensione, quindi all'inizio della prova (dopo ≥ 3 s di conto alla rovescia) il transitorio è esaurito |
 
-Il progetto è di circa 3400 righe, contro 30–140 righe per esercizio. La dimensione è in parte inevitabile
-(quattro periferiche, tre prove, interfaccia obbligatoria). Gli elementi seguenti, però, non compaiono
-né negli esempi né nelle dispense e conviene saperli giustificare all'esame o semplificarli.
+Verifica dopo le semplificazioni (`Test_PC/test_dsp_revisione.c`): risultati della sezione 2 invariati
+entro la risoluzione di 5 ms; tapping con rumore di ±0.03 V sull'FSR: stesso numero di colpi (58 e 49).
 
-**Allineati al corso:** catena TIM6 → TRGO → ADC → DMA circolare (dopo la correzione); driver DS1307
-del corso con modifiche minime; debounce a contatore (p. 57); biquad Butterworth in forma diretta II
-trasposta (p. 296–297, equivalente a `arm_biquad_cascade_df2T_f32`); RMS in banda (p. 304);
-progetto modulare in file .c/.h (p. 53); riavvio dopo overrun (p. 181); flag tra ISR e main loop (p. 160).
+**Valore di TH.** Gli esempi della teoria usano 0.5–0.7. Per il tapping è impostato 0.3, perché i colpi
+finali sono più deboli dei primi per effetto del Sequence Effect: con TH = 0.7 un calo di ampiezza
+superiore al 30% farebbe perdere gli ultimi colpi e ridurrebbe il Sequence Effect misurato.
 
-**Oltre il livello del corso (candidati alla semplificazione):**
-1. **Recupero del bus I2C** (`I2C_BusRecovery`: 9 impulsi di clock in GPIO, condizione di STOP,
-   reinizializzazione). Alternativa: segnalare `FAULT_IMU_I2C` e chiedere di ricollegare il sensore,
-   come suggerito a p. 181 per l'overrun.
-2. **Ring buffer da 64 pacchetti**: produttore e consumatore sono nello stesso ciclo, uno subito dopo
-   l'altro; il buffer non contiene mai più di un pacchetto. Basta una variabile `SensorPacket_t`.
-3. **Lettura diretta del flag BUSY** (`__HAL_I2C_GET_FLAG`) per evitare l'attesa di 25 ms della HAL.
-4. **Gestione guasti** con 9 bit, contatori di persistenza e watchdog dell'ADC: corretta, ma ampia.
-   Con il DMA circolare il watchdog serve solo come protezione aggiuntiva.
-5. **Parser di comandi UART** (`SETTIME`/`GETTIME` con `sscanf`) e calcolo del giorno della settimana
-   (metodo di Sakamoto). Alternativa: impostare l'ora una volta con il programma `I2C_RTC_1` del corso.
-6. **Rilevatore di picchi con isteresi e tempo refrattario**, attraversamenti dello zero con banda morta,
-   interpolazione sotto-campione, inizializzazione a regime dei biquad. La teoria presenta il picco come
-   massimo locale sopra soglia (p. 300) e consiglia una **soglia relativa** (p. 301): le soglie del
-   tapping (0.50 V / 0.25 V) sono invece assolute e dipendono da posizione e pressione dell'FSR.
-7. **Driver SSD1306** con framebuffer e invio di una pagina ogni 5 ms. L'OLED è obbligatorio ma non è
-   trattato a lezione; l'invio a pagine è motivato dal vincolo Ts = 5 ms e va spiegato nel report.
+### Elementi mantenuti, con motivazione
+- **Contatori di persistenza dell'FSR**: stessa tecnica del debounce del pulsante (p. 57). Senza di essi
+  ogni apertura delle dita nel tapping (forza ~0) verrebbe segnalata come FSR scollegato e annullerebbe la prova.
+- **`FAULT_DEADLINE`** e conteggio dei campioni persi: un flag nella callback dell'ADC, stesso schema
+  di p. 160; serve a documentare la qualità del segnale (richiesta dalle specifiche).
+- **Driver SSD1306 con invio di una pagina ogni 5 ms** (punto 7). L'OLED è obbligatorio. Un invio completo
+  bloccante dura ~25 ms: con un aggiornamento ogni 100 ms durante le prove si perderebbe circa un campione
+  su quattro. L'invio a pagine (~3 ms ciascuna) mantiene ogni ciclo sotto Ts = 5 ms. Va spiegato nel report.
+- **Macchina a stati della visita**: necessaria per guidare le tre prove sulle due mani con un solo pulsante.
 
-Le semplificazioni dei punti 1–5 non sono state applicate: riducono codice da spiegare ma eliminano
-funzioni oggi operative. Il punto 6 (soglia relativa) richiede dati reali per essere tarato.
+### Elementi allineati al corso
+Catena TIM6 → TRGO → ADC → DMA circolare; driver DS1307 del corso con modifiche minime; debounce a
+contatore (p. 57); biquad Butterworth DF-II T (p. 296–297); RMS in banda (p. 304); picchi con soglia
+relativa (p. 300–301); riavvio dopo overrun (p. 181); flag tra ISR e main loop (p. 160); progetto
+modulare in file .c/.h (p. 53).

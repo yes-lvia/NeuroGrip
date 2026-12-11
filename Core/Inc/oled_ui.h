@@ -73,6 +73,6 @@ void UI_HandSwitch(void);
 void UI_Fault(uint16_t cause, uint16_t now);   /* causa dell'annullamento e stato attuale */
 void UI_Report(uint8_t page, const DiagnosticReport_t *rep);    /* page 0, 1 e 2 */
 void UI_VisitInfo(const char *visit_id, const char *start,        /* pagina 4 del report */
-                  uint32_t missed, uint32_t dropped, uint8_t rtc_ok);
+                  uint32_t missed, uint32_t imu_reinit, uint8_t rtc_ok);
 
 #endif /* INC_OLED_UI_H_ */

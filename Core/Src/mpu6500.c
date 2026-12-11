@@ -2,7 +2,7 @@
  * mpu6500.c
  *
  *  NeuroGrip - Fase 2
- *  Driver I2C per MPU-6500 e routine di recupero del bus I2C.
+ *  Driver I2C per MPU-6500 (funzioni HAL bloccanti con timeout breve).
  *
  *  Fonti dei valori numerici:
  *   - sensibilita' 8192 LSB/g (+-4 g), 65.5 LSB/(deg/s) (+-500 deg/s), temperatura
@@ -57,37 +57,21 @@ static const uint8_t imu_config[][2] =
  * Funzioni di supporto
  * ------------------------------------------------------------------------- */
 
-/* Se il flag BUSY e' attivo il bus e' bloccato: la HAL attenderebbe fino a 25 ms
- * (I2C_TIMEOUT_BUSY in stm32g4xx_hal_i2c.c) prima di restituire errore.
- * Il controllo preventivo restituisce subito l'errore e mantiene la durata del ciclo limitata. */
-static uint8_t bus_is_busy(void)
-{
-    return (__HAL_I2C_GET_FLAG(i2c_imu, I2C_FLAG_BUSY) == SET) ? 1U : 0U;
-}
+
 
 static HAL_StatusTypeDef write_reg(uint8_t reg, uint8_t value)
 {
-    if (bus_is_busy())
-        return HAL_BUSY;
     return HAL_I2C_Mem_Write(i2c_imu, MPU6500_I2C_ADDR, reg, I2C_MEMADD_SIZE_8BIT,
                              &value, 1, MPU6500_I2C_TIMEOUT_MS);
 }
 
 static HAL_StatusTypeDef read_regs(uint8_t reg, uint8_t *buff, uint16_t len)
 {
-    if (bus_is_busy())
-        return HAL_BUSY;
     return HAL_I2C_Mem_Read(i2c_imu, MPU6500_I2C_ADDR, reg, I2C_MEMADD_SIZE_8BIT,
                             buff, len, MPU6500_I2C_TIMEOUT_MS);
 }
 
-/* Attesa breve a ciclo limitato (circa 5 us a 170 MHz), usata solo dal recupero del bus */
-static void short_delay(void)
-{
-    for (volatile uint32_t i = 0; i < 200U; i++)
-    {
-    }
-}
+
 
 
 /* ---------------------------------------------------------------------------
@@ -104,8 +88,6 @@ int8_t MPU6500_Init(I2C_HandleTypeDef *hi2c)
     i2c_imu = hi2c;
 
     /* 1. Il dispositivo risponde (ACK) al proprio indirizzo? */
-    if (bus_is_busy())
-        return MPU6500_ERR_I2C;
     if (HAL_I2C_IsDeviceReady(i2c_imu, MPU6500_I2C_ADDR, N_TRIALS_READY, MPU6500_I2C_TIMEOUT_MS) != HAL_OK)
         return MPU6500_ERR_I2C;
 
@@ -176,84 +158,4 @@ uint8_t MPU6500_GetConsecErrors(void)
 uint8_t MPU6500_GetWhoAmI(void)
 {
     return who_am_i;
-}
-
-
-int8_t MPU6500_Recover(void)
-{
-    if (i2c_imu == NULL)
-        return MPU6500_ERR_PARAM;
-
-    if (I2C_BusRecovery(i2c_imu) != HAL_OK)
-        return MPU6500_ERR_I2C;
-
-    /* Se l'IMU ha subito un'interruzione di alimentazione (es. filo staccato e ricollegato)
-     * e' tornato in sleep con i registri di default: va riconfigurato. */
-    return MPU6500_Init(i2c_imu);
-}
-
-
-HAL_StatusTypeDef I2C_BusRecovery(I2C_HandleTypeDef *hi2c)
-{
-    GPIO_InitTypeDef GPIO_InitStruct = {0};
-
-    if (hi2c == NULL)
-        return HAL_ERROR;
-
-    /* 1. Disattivazione della periferica: HAL_I2C_MspDeInit spegne il clock di I2C1
-     *    e riporta PB8/PB9 allo stato di reset. */
-    HAL_I2C_DeInit(hi2c);
-
-    /* 2. SCL e SDA come GPIO open-drain (stesso livello elettrico del bus I2C) */
-    HAL_GPIO_WritePin(I2C1_SCL_PORT, I2C1_SCL_PIN, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(I2C1_SDA_PORT, I2C1_SDA_PIN, GPIO_PIN_SET);
-
-    GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_OD;
-    GPIO_InitStruct.Pull  = GPIO_PULLUP;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-    GPIO_InitStruct.Pin   = I2C1_SCL_PIN;
-    HAL_GPIO_Init(I2C1_SCL_PORT, &GPIO_InitStruct);
-    GPIO_InitStruct.Pin   = I2C1_SDA_PIN;
-    HAL_GPIO_Init(I2C1_SDA_PORT, &GPIO_InitStruct);
-
-    /* 3. Fino a 9 impulsi di clock: uno slave rimasto a meta' di un byte completa la
-     *    trasmissione e rilascia SDA. Il ciclo termina appena SDA torna alta. */
-    for (uint8_t i = 0; i < 9U; i++)
-    {
-        if (HAL_GPIO_ReadPin(I2C1_SDA_PORT, I2C1_SDA_PIN) == GPIO_PIN_SET)
-            break;
-        HAL_GPIO_WritePin(I2C1_SCL_PORT, I2C1_SCL_PIN, GPIO_PIN_RESET);
-        short_delay();
-        HAL_GPIO_WritePin(I2C1_SCL_PORT, I2C1_SCL_PIN, GPIO_PIN_SET);
-        short_delay();
-    }
-
-    /* 4. Condizione di STOP: SDA da basso ad alto mentre SCL e' alto */
-    HAL_GPIO_WritePin(I2C1_SCL_PORT, I2C1_SCL_PIN, GPIO_PIN_RESET);
-    short_delay();
-    HAL_GPIO_WritePin(I2C1_SDA_PORT, I2C1_SDA_PIN, GPIO_PIN_RESET);
-    short_delay();
-    HAL_GPIO_WritePin(I2C1_SCL_PORT, I2C1_SCL_PIN, GPIO_PIN_SET);
-    short_delay();
-    HAL_GPIO_WritePin(I2C1_SDA_PORT, I2C1_SDA_PIN, GPIO_PIN_SET);
-    short_delay();
-
-    /* 5. Rilascio dei pin e reinizializzazione della periferica con i parametri di CubeMX
-     *    (hi2c->Init e' rimasto invariato; HAL_I2C_MspInit riassegna l'alternate function).
-     *    Non si richiama MX_I2C1_Init() perche' in caso di errore entra in Error_Handler(). */
-    HAL_GPIO_DeInit(I2C1_SCL_PORT, I2C1_SCL_PIN);
-    HAL_GPIO_DeInit(I2C1_SDA_PORT, I2C1_SDA_PIN);
-
-    if (HAL_I2C_Init(hi2c) != HAL_OK)
-        return HAL_ERROR;
-    if (HAL_I2CEx_ConfigAnalogFilter(hi2c, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
-        return HAL_ERROR;
-    if (HAL_I2CEx_ConfigDigitalFilter(hi2c, 0) != HAL_OK)
-        return HAL_ERROR;
-
-    /* Se SDA e' ancora bassa il bus resta bloccato (es. cortocircuito a massa) */
-    if (__HAL_I2C_GET_FLAG(hi2c, I2C_FLAG_BUSY) == SET)
-        return HAL_BUSY;
-
-    return HAL_OK;
 }

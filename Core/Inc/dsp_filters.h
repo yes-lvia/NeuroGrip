@@ -5,8 +5,8 @@
  *  Blocchi DSP elementari in virgola mobile a singola precisione (float, FPU del Cortex-M4):
  *   - filtro IIR biquad del 2 ordine in forma diretta II trasposta (DF-II T)
  *   - accumulatore RMS
- *   - contatore di attraversamenti dello zero con banda morta
- *   - rilevatore di picchi con isteresi e tempo refrattario
+ *   - contatore di attraversamenti dello zero
+ *   - ricerca dei picchi con soglia relativa (teoria, p. 300-301)
  *
  *  Il modulo non dipende dalla HAL: puo' essere compilato e verificato anche su PC.
  */
@@ -45,9 +45,8 @@ extern const BiquadCoeffs_t BQ_FSR_BP_4_8HZ;    /* passa-banda  4-8 Hz (-3 dB)  
 extern const BiquadCoeffs_t BQ_ACC_BP_4_6HZ;    /* passa-banda  4-6 Hz (-3 dB)        */
 extern const BiquadCoeffs_t BQ_GYRO_LP_10HZ;    /* passa-basso  fc = 10 Hz            */
 
-/* Inizializza il filtro con lo stato di regime corrispondente a un ingresso costante x0:
- * evita il transitorio iniziale (es. gradino di 1 g sul modulo dell'accelerazione). */
-void  Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c, float x0);
+/* Inizializza il filtro con la linea di ritardo a zero (come arm_biquad_cascade_df2T_init_f32). */
+void  Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c);
 
 /* Elabora un campione e aggiorna la linea di ritardo. */
 float Biquad_Process(Biquad_t *f, float x);
@@ -71,44 +70,31 @@ float Rms_Get(const RmsAcc_t *r);
 
 
 /* ---------------------------------------------------------------------------
- * Attraversamenti dello zero con banda morta: un cambio di segno e' contato solo quando
- * il segnale passa da x < -deadband a x > +deadband (o viceversa). Il rumore di ampiezza
- * inferiore alla banda morta non genera attraversamenti.
+ * Attraversamenti dello zero: si conta ogni cambio di segno del segnale (gia' centrato
+ * sullo zero dal filtro passa-banda).
  *   frequenza dominante = attraversamenti / (2 * durata)
  * ------------------------------------------------------------------------- */
 typedef struct
 {
-    float    deadband;
     int8_t   sign;          /* -1, +1, 0 = non ancora definito */
     uint32_t crossings;
 } ZeroCross_t;
 
-void ZC_Reset(ZeroCross_t *zc, float deadband);
+void ZC_Reset(ZeroCross_t *zc);
 void ZC_Update(ZeroCross_t *zc, float x);
 
-
 /* ---------------------------------------------------------------------------
- * Rilevatore di picchi con isteresi
- *  - un picco inizia quando x supera th_high
- *  - il massimo viene aggiornato finche' x resta sopra th_low
- *  - il picco e' confermato quando x scende sotto th_low
- *  - un nuovo picco non puo' iniziare prima di refractory campioni dal picco precedente
+ * Ricerca dei picchi in un segmento gia' acquisito (teoria, p. 300-301):
+ *  - un campione e' un picco se e' maggiore del precedente e del successivo
+ *    e supera la soglia th;
+ *  - la soglia e' relativa: th = TH * (max - min) + min, calcolata sul segmento
+ *    (funzione Peaks_RelThreshold);
+ *  - due picchi piu' vicini di min_dist campioni appartengono allo stesso evento:
+ *    si conserva il maggiore.
+ * Restituisce il numero di picchi trovati; le posizioni sono scritte in idx[].
  * ------------------------------------------------------------------------- */
-typedef struct
-{
-    float    th_high;
-    float    th_low;
-    uint32_t refractory;        /* [campioni] */
-    uint8_t  active;            /* 1 = segnale sopra soglia, picco in corso */
-    uint8_t  has_last;          /* 1 = esiste un picco precedente           */
-    float    cur_max;
-    uint32_t cur_max_idx;
-    uint32_t last_peak_idx;
-} PeakDet_t;
-
-void    PeakDet_Init(PeakDet_t *p, float th_high, float th_low, uint32_t refractory_samples);
-
-/* Restituisce 1 quando un picco viene confermato; in tal caso scrive valore e indice. */
-uint8_t PeakDet_Update(PeakDet_t *p, float x, uint32_t idx, float *peak_val, uint32_t *peak_idx);
+float    Peaks_RelThreshold(const float *x, uint32_t n, float rel_th, float *range);
+uint16_t Peaks_Find(const float *x, uint32_t n, float th, uint32_t min_dist,
+                    uint32_t *idx, uint16_t max_peaks);
 
 #endif /* INC_DSP_FILTERS_H_ */

@@ -31,7 +31,7 @@
 #define DSP_REST_SAMPLES        (10U * NG_FS_HZ)    /* prova 1: 10 s = 2000 campioni */
 #define DSP_PINCH_SAMPLES       (10U * NG_FS_HZ)    /* prova 2: 10 s = 2000 campioni */
 #define DSP_TAP_SAMPLES         (15U * NG_FS_HZ)    /* prova 3: 15 s = 3000 campioni */
-#define DSP_WARMUP_SAMPLES      (NG_FS_HZ / 2U)     /* 0.5 s iniziali esclusi dal calcolo (assestamento filtri) */
+#define DSP_WARMUP_SAMPLES      (NG_FS_HZ / 2U)     /* 0.5 s iniziali esclusi dal calcolo (avvio della prova) */
 #define DSP_MAX_TAPS            100U                /* 15 s a 6.7 colpi/s                */
 #define DSP_SE_N                3U                  /* colpi (e intervalli) mediati per il Sequence Effect */
 
@@ -78,7 +78,7 @@ typedef struct
     /* Prova 1 */
     float rest_fsr_max_v;           /* FSR filtrato sotto questa tensione = mano rilassata          */
     float rest_min_relaxed_frac;    /* frazione minima di campioni rilassati per validare la prova  */
-    float tremor_zc_deadband_g;     /* banda morta degli attraversamenti dello zero                 */
+
     float tremor_rms_alert_g;       /* RMS 4-6 Hz oltre cui si segnala tremore                      */
     float tremor_f_min_hz;          /* intervallo di frequenza accettato per il tremore             */
     float tremor_f_max_hz;
@@ -92,10 +92,9 @@ typedef struct
     float instab_alert_pct;         /* RMS 4-8 Hz in % del livello di mantenimento                  */
 
     /* Prova 3 */
-    float tap_th_high_v;            /* soglia alta di contatto FSR                                  */
-    float tap_th_low_v;             /* soglia bassa (isteresi)                                      */
-    float tap_refractory_ms;        /* tempo minimo tra due colpi                                   */
-    float tap_gyro_min_dps;         /* picco minimo del giroscopio nel ciclo (fusione), 0 = disattivato */
+    float tap_rel_th;               /* soglia relativa dei picchi: th = TH (max - min) + min        */
+    float tap_min_range_v;          /* escursione minima della forza per cercare i colpi            */
+    float tap_min_dist_ms;          /* due picchi piu' vicini appartengono allo stesso colpo        */
     float tap_decrement_alert_pct;
     float tap_freq_alert_hz;        /* frequenza sotto cui si segnala lentezza                      */
 

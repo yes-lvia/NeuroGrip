@@ -199,7 +199,7 @@ static void draw(void)
                 AcqSync_Stats_t s;
                 AcqSync_GetStats(&s);
                 UI_VisitInfo(VisitLog_GetVisitId(), VisitLog_GetVisitStart(),
-                             s.missed_samples, s.dropped_packets, VisitLog_RtcOk());
+                             s.missed_samples, s.imu_reinit, VisitLog_RtcOk());
             }
             break;
         case FSM_FAULT:

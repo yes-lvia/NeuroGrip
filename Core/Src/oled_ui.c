@@ -108,16 +108,12 @@ static const uint8_t init_cmds[] =
  * Accesso al bus
  * ========================================================================= */
 
-static uint8_t bus_busy(void)
-{
-    /* Bus occupato: si rinuncia subito invece di attendere I2C_TIMEOUT_BUSY (25 ms) della HAL */
-    return (__HAL_I2C_GET_FLAG(i2c_oled, I2C_FLAG_BUSY) == SET) ? 1U : 0U;
-}
+
 
 static HAL_StatusTypeDef write_bytes(uint8_t ctrl, const uint8_t *data, uint16_t len)
 {
-    if ((i2c_oled == NULL) || bus_busy())
-        return HAL_BUSY;
+    if (i2c_oled == NULL)
+        return HAL_ERROR;
     /* Il byte di controllo e' trasmesso come "indirizzo di memoria" da 8 bit */
     return HAL_I2C_Mem_Write(i2c_oled, SSD1306_I2C_ADDR, ctrl, I2C_MEMADD_SIZE_8BIT,
                              (uint8_t *)data, len, SSD1306_TIMEOUT_MS);
@@ -553,7 +549,7 @@ void UI_Report(uint8_t page, const DiagnosticReport_t *rep)
     line(7, buf);
 }
 
-void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint32_t dropped, uint8_t rtc_ok)
+void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint32_t imu_reinit, uint8_t rtc_ok)
 {
     char buf[32];
 
@@ -566,7 +562,7 @@ void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint
     line(4, rtc_ok ? "Orologio RTC: ok" : "Orologio RTC: NO");
     snprintf(buf, sizeof(buf), "Campioni persi %lu", (unsigned long)missed);
     line(5, buf);
-    snprintf(buf, sizeof(buf), "Pacchetti scart. %lu", (unsigned long)dropped);
+    snprintf(buf, sizeof(buf), "Riavvii IMU %lu", (unsigned long)imu_reinit);
     line(6, buf);
     line(7, "Dati completi: su PC");
 }

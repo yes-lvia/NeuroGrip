@@ -11,9 +11,9 @@
   *
   * Aggiornamento RTC e registrazione su PC:
   *  - DS1307 su I2C3 (PC8/PC9, 100 kHz): data e ora degli eventi della visita (visit_log);
-  *  - streaming CSV attivo (CSV_ENABLE 1): il PC registra la visita con
-  *    PC_tools/neurogrip_logger.py, che sincronizza anche l'orologio (comando SETTIME);
-  *  - ricezione comandi UART in interrupt (HAL_UART_Receive_IT, un byte alla volta).
+  *  - streaming CSV attivo (CSV_ENABLE 1): il PC registra la visita dalla porta seriale;
+  *  - ora del DS1307 impostata una sola volta (VLOG_SET_TIME in visit_log.h), come
+  *    nell'esempio I2C_RTC_1 del corso.
   *
   * Ciclo principale: tutte le attivita' sono eseguite una volta per campione (5 ms),
   * subito dopo l'arrivo del pacchetto; nessuna chiamata supera Ts:
@@ -93,7 +93,7 @@
 static uint16_t last_faults = FAULT_NONE;
 static char     csv_buf[CSV_BUF_LEN];
 static uint32_t csv_dropped = 0;
-static uint8_t  uart_rx_byte;       /* byte ricevuto in interrupt (comandi SETTIME / GETTIME) */
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -149,7 +149,7 @@ int main(void)
 
   HAL_Delay(100);     /* avvio MPU-6500 e SSD1306 dopo l'accensione */
 
-  printf("\r\nNeuroGrip - Fase 4\r\n");
+  printf("\r\nNeuroGrip\r\n");
 
   /* OLED: inizializzazione e pulizia della RAM del display PRIMA di avviare il campionamento
    * (l'invio completo bloccante, ~25 ms, e' ammesso solo qui) */
@@ -165,8 +165,7 @@ int main(void)
 
   /* RTC DS1307 su I2C3 e ricezione dei comandi dal PC (prima dell'avvio del campionamento) */
   if (!VisitLog_Init(&hi2c3))
-      printf("# DS1307 assente o ora non impostata: usare SETTIME o neurogrip_logger.py\r\n");
-  HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
+      printf("# DS1307 assente o ora non impostata: impostarla con VLOG_SET_TIME (visit_log.h)\r\n");
 
   /* Avvio dell'acquisizione a 200 Hz (Fase 2) */
   if (AcqSync_Init(&hadc1, &htim6, &hi2c1) != HAL_OK)
@@ -189,7 +188,7 @@ int main(void)
       if (AcqSync_Process())
       {
           /* 1. DSP (Fase 3) */
-          while (AcqSync_GetPacket(&pkt))
+          if (AcqSync_GetPacket(&pkt))
           {
               NG_DspState_t st = DSP_ProcessPacket(&pkt);
 
@@ -224,10 +223,7 @@ int main(void)
            *    cosi' le due operazioni piu' lunghe non si sommano nello stesso periodo Ts. */
           FSM_Update(page_sent == 0U);
 
-          /* 5. Comandi dal PC (SETTIME / GETTIME), rifiutati durante una prova */
-          VisitLog_ProcessCommands(FSM_GetState() != FSM_RUN);
-
-          /* 6. LD2 e messaggi di guasto */
+          /* 5. LD2 e messaggi di guasto */
           Status_Task();
       }
 
@@ -308,22 +304,7 @@ void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
     AcqSync_AdcErrorCallback(hadc);
 }
 
-/* Un byte ricevuto dalla UART: passato al parser dei comandi e ricezione riattivata */
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
-{
-    if (huart == &huart2)
-    {
-        VisitLog_RxByteISR(uart_rx_byte);
-        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
-    }
-}
 
-/* Errore UART (es. overrun in ricezione): la HAL interrompe la ricezione, che va riattivata */
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
-    if (huart == &huart2)
-        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
-}
 
 static void Csv_Send(const SensorPacket_t *pkt)
 {
@@ -340,7 +321,7 @@ static void Csv_Send(const SensorPacket_t *pkt)
 }
 
 /* LD2: acceso fisso durante una prova, lampeggio 1 Hz a riposo, 5 Hz con guasti attivi.
- * Ogni cambiamento della bitmask dei guasti viene trasmesso sulla UART (e salvato dal logger). */
+ * Ogni cambiamento della bitmask dei guasti viene trasmesso sulla UART (e salvato sul PC). */
 static void Status_Task(void)
 {
     static uint16_t hb_count = 0;

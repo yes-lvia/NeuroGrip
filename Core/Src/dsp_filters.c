@@ -11,6 +11,7 @@
  */
 
 #include <math.h>
+#include <stddef.h>
 #include "dsp_filters.h"
 
 /* ===========================================================================
@@ -50,19 +51,12 @@ const BiquadCoeffs_t BQ_GYRO_LP_10HZ =
  * Biquad DF-II T
  * ========================================================================= */
 
-void Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c, float x0)
+void Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c)
 {
-    float g;
-
-    f->c = *c;
-
-    /* Guadagno in continua H(1) = (b0 + b1 + b2) / (1 + a1 + a2) */
-    g = (c->b0 + c->b1 + c->b2) / (1.0f + c->a1 + c->a2);
-
-    /* Stato di regime per ingresso costante x0 (si ottiene imponendo y[n] = g*x0 nelle equazioni DF-II T) */
-    f->y  = g * x0;
-    f->z2 = c->b2 * x0 - c->a2 * f->y;
-    f->z1 = c->b1 * x0 - c->a1 * f->y + f->z2;
+    f->c  = *c;
+    f->z1 = 0.0f;
+    f->z2 = 0.0f;
+    f->y  = 0.0f;
 }
 
 float Biquad_Process(Biquad_t *f, float x)
@@ -110,23 +104,15 @@ float Rms_Get(const RmsAcc_t *r)
  * Attraversamenti dello zero
  * ========================================================================= */
 
-void ZC_Reset(ZeroCross_t *zc, float deadband)
+void ZC_Reset(ZeroCross_t *zc)
 {
-    zc->deadband  = deadband;
     zc->sign      = 0;
     zc->crossings = 0;
 }
 
 void ZC_Update(ZeroCross_t *zc, float x)
 {
-    int8_t s;
-
-    if (x > zc->deadband)
-        s = 1;
-    else if (x < -zc->deadband)
-        s = -1;
-    else
-        return;                         /* dentro la banda morta: nessuna decisione */
+    int8_t s = (x >= 0.0f) ? 1 : -1;
 
     if ((zc->sign != 0) && (s != zc->sign))
         zc->crossings++;
@@ -135,55 +121,43 @@ void ZC_Update(ZeroCross_t *zc, float x)
 
 
 /* ===========================================================================
- * Rilevatore di picchi con isteresi e tempo refrattario
+ * Picchi con soglia relativa
  * ========================================================================= */
 
-void PeakDet_Init(PeakDet_t *p, float th_high, float th_low, uint32_t refractory_samples)
+float Peaks_RelThreshold(const float *x, uint32_t n, float rel_th, float *range)
 {
-    p->th_high       = th_high;
-    p->th_low        = th_low;
-    p->refractory    = refractory_samples;
-    p->active        = 0;
-    p->has_last      = 0;
-    p->cur_max       = 0.0f;
-    p->cur_max_idx   = 0;
-    p->last_peak_idx = 0;
+    float mx = x[0], mn = x[0];
+
+    for (uint32_t i = 1; i < n; i++)
+    {
+        if (x[i] > mx) mx = x[i];
+        if (x[i] < mn) mn = x[i];
+    }
+    if (range != NULL)
+        *range = mx - mn;
+    return rel_th * (mx - mn) + mn;
 }
 
-uint8_t PeakDet_Update(PeakDet_t *p, float x, uint32_t idx, float *peak_val, uint32_t *peak_idx)
+uint16_t Peaks_Find(const float *x, uint32_t n, float th, uint32_t min_dist,
+                    uint32_t *idx, uint16_t max_peaks)
 {
-    if (!p->active)
+    uint16_t count = 0;
+
+    for (uint32_t i = 1; (i + 1U) < n; i++)
     {
-        /* Inizio di un nuovo picco: soglia alta superata e tempo refrattario trascorso */
-        if (x > p->th_high)
+        if ((x[i] > x[i - 1U]) && (x[i] > x[i + 1U]) && (x[i] > th))
         {
-            if (p->has_last && ((idx - p->last_peak_idx) < p->refractory))
-                return 0;
-
-            p->active      = 1;
-            p->cur_max     = x;
-            p->cur_max_idx = idx;
+            if ((count > 0U) && ((i - idx[count - 1U]) < min_dist))
+            {
+                /* stesso evento del picco precedente: si tiene il maggiore */
+                if (x[i] > x[idx[count - 1U]])
+                    idx[count - 1U] = i;
+            }
+            else if (count < max_peaks)
+            {
+                idx[count++] = i;
+            }
         }
-        return 0;
     }
-
-    /* Picco in corso */
-    if (x > p->cur_max)
-    {
-        p->cur_max     = x;
-        p->cur_max_idx = idx;
-    }
-
-    if (x < p->th_low)
-    {
-        /* Discesa sotto la soglia bassa: picco confermato */
-        p->active        = 0;
-        p->has_last      = 1;
-        p->last_peak_idx = p->cur_max_idx;
-        *peak_val        = p->cur_max;
-        *peak_idx        = p->cur_max_idx;
-        return 1;
-    }
-
-    return 0;
+    return count;
 }
