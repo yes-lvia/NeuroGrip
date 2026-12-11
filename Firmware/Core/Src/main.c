@@ -2,15 +2,26 @@
 /**
   ******************************************************************************
   * @file           : main.c
-  * @brief          : NeuroGrip - Fase 2 + Fase 3: acquisizione a 200 Hz, DSP e biomarcatori
+  * @brief          : NeuroGrip - integrazione Fasi 2, 3 e 4 + aggiornamento RTC/registrazione
   ******************************************************************************
   *
-  * ISTRUZIONI: sostituire il contenuto dei blocchi USER CODE del main.c della Fase 2 con
-  * quello di questo file. Le parti fuori dai blocchi USER CODE restano quelle generate
-  * da CubeMX (SystemClock_Config compresa).
+  * ISTRUZIONI: sostituire il contenuto dei blocchi USER CODE del main.c con quello
+  * di questo file. Le parti fuori dai blocchi USER CODE (SystemClock_Config compresa)
+  * restano quelle generate da CubeMX.
   *
-  * Protocollo guidato da B1 (una pressione = passo successivo):
-  *   DX prova 1 -> DX prova 2 -> DX prova 3 -> SX prova 1 -> SX prova 2 -> SX prova 3 -> report
+  * Aggiornamento RTC e registrazione su PC:
+  *  - DS1307 su I2C3 (PC8/PC9, 100 kHz): data e ora degli eventi della visita (visit_log);
+  *  - streaming CSV attivo (CSV_ENABLE 1): il PC registra la visita con
+  *    PC_tools/neurogrip_logger.py, che sincronizza anche l'orologio (comando SETTIME);
+  *  - ricezione comandi UART in interrupt (HAL_UART_Receive_IT, un byte alla volta).
+  *
+  * Ciclo principale: tutte le attivita' sono eseguite una volta per campione (5 ms),
+  * subito dopo l'arrivo del pacchetto; nessuna chiamata supera Ts:
+  *   AcqSync_Process  lettura IMU (~0.5 ms) + costruzione del pacchetto
+  *   DSP              filtri e biomarcatori (decine di us)
+  *   OLED_Task        al massimo una pagina del display (~3 ms)
+  *   FSM_Update       pulsante, stati, LED di guida, disegno nel framebuffer
+  *   Led_Task         LED di stato e di guasto
   *
   ******************************************************************************
   */
@@ -32,44 +43,37 @@
 #include "acq_sync.h"
 #include "mpu6500.h"
 #include "neurogrip_dsp.h"
+#include "oled_ui.h"
+#include "test_fsm.h"
+#include "visit_log.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-typedef struct
-{
-    NG_Hand_t hand;
-    NG_Test_t test;
-} ProtocolStep_t;
+
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* LED di segnalazione (invariati rispetto alla Fase 2) */
+/* LED di stato e di guasto (Fase 2) */
 #define LED_STATUS_PORT         GPIOA
-#define LED_STATUS_PIN          GPIO_PIN_5
+#define LED_STATUS_PIN          GPIO_PIN_5      /* LD2 */
 #define LED_FSR_PORT            GPIOC
 #define LED_FSR_PIN             GPIO_PIN_0
 #define LED_I2C_PORT            GPIOC
-#define LED_I2C_PIN             GPIO_PIN_1
+#define LED_I2C_PIN             GPIO_PIN_3      /* Fase 4: spostato da PC1 a PC3 (CN7-37).
+                                                 * PC1 esce su CN7-36, pin condiviso con PB9
+                                                 * (SDA) tramite i ponticelli SB34/SB35 (UM2505) */
 
-/* Pulsante utente B1 */
-#define BUTTON_PORT             GPIOC
-#define BUTTON_PIN              GPIO_PIN_13
-#define BUTTON_STABLE_SAMPLES   4U
 #define HEARTBEAT_OK_SAMPLES    100U
 #define HEARTBEAT_FAULT_SAMPLES 20U
 
-/* Streaming CSV durante le prove.
- * Una riga ha circa 70 caratteri (700 bit):
- *   921600 baud -> 0.8 ms per riga: tutti i campioni (CSV_DECIMATION = 1)
- *   115200 baud -> 6.1 ms per riga: un campione ogni 2 (CSV_DECIMATION = 2, 100 Hz) */
+/* Streaming CSV (Fase 3). Richiede USART2 a 921600 baud, TX in DMA e interrupt USART2 nel .ioc.
+ * Aggiornamento: attivo, perche' la registrazione della visita avviene sul PC. */
 #define CSV_ENABLE              1U
 #define CSV_DECIMATION          1U
 #define CSV_BUF_LEN             128U
 #define UART_WAIT_MS            10U
-
-#define PROTOCOL_STEPS          6U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -79,29 +83,20 @@ typedef struct
 
 /* Private variables ---------------------------------------------------------*/
 
+COM_InitTypeDef BspCOMInit;
+
 /* USER CODE BEGIN PV */
 static uint16_t last_faults = FAULT_NONE;
-
-static const ProtocolStep_t protocol[PROTOCOL_STEPS] =
-{
-    { HAND_RIGHT, TEST_REST }, { HAND_RIGHT, TEST_PINCH }, { HAND_RIGHT, TEST_TAPPING },
-    { HAND_LEFT,  TEST_REST }, { HAND_LEFT,  TEST_PINCH }, { HAND_LEFT,  TEST_TAPPING }
-};
-static uint8_t  protocol_step = 0;
-
 static char     csv_buf[CSV_BUF_LEN];
 static uint32_t csv_dropped = 0;
+static uint8_t  uart_rx_byte;       /* byte ricevuto in interrupt (comandi SETTIME / GETTIME) */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-static void Button_Task(void);
 static void Led_Task(void);
-static void Protocol_NextStep(void);
 static void Csv_Send(const SensorPacket_t *pkt);
-static void Print_TestResult(NG_Hand_t hand, NG_Test_t test);
-static void Print_Report(const DiagnosticReport_t *rep);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -118,7 +113,8 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
   SensorPacket_t pkt;
-  NG_DspState_t  dsp_state, dsp_prev = DSP_IDLE;
+  NG_DspState_t  dsp_prev = DSP_IDLE;
+  uint8_t        page_sent;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -144,61 +140,108 @@ int main(void)
   MX_I2C1_Init();
   MX_TIM6_Init();
   MX_USART2_UART_Init();
+  MX_I2C3_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_Delay(100);     /* tempo di avvio MPU-6500 */
+  HAL_Delay(100);     /* avvio MPU-6500 e SSD1306 dopo l'accensione */
 
-  printf("\r\nNeuroGrip - Fase 3: DSP e biomarcatori\r\n");
+  printf("\r\nNeuroGrip - Fase 4\r\n");
 
+  /* OLED: inizializzazione e pulizia della RAM del display PRIMA di avviare il campionamento
+   * (l'invio completo bloccante, ~25 ms, e' ammesso solo qui) */
+  if (OLED_Init(&hi2c1) == HAL_OK)
+  {
+      OLED_Clear();
+      OLED_FlushBlocking();
+  }
+  else
+  {
+      printf("OLED non rilevato: si prosegue con LED e UART\r\n");
+  }
+
+  /* RTC DS1307 su I2C3 e ricezione dei comandi dal PC (prima dell'avvio del campionamento) */
+  if (!VisitLog_Init(&hi2c3))
+      printf("# DS1307 assente o ora non impostata: usare SETTIME o neurogrip_logger.py\r\n");
+  HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
+
+  /* Avvio dell'acquisizione a 200 Hz (Fase 2) */
   if (AcqSync_Init(&hadc1, &htim6, &hi2c1) != HAL_OK)
   {
       printf("Errore avvio ADC1/TIM6\r\n");
       Error_Handler();
   }
-  DSP_Init(NULL);     /* soglie di default (DSP_DEFAULT_CONFIG) */
-
   printf("WHO_AM_I = 0x%02X, fault = 0x%04X\r\n", MPU6500_GetWhoAmI(), AcqSync_GetActiveFaults());
-  printf("Premere B1 per avviare: mano DX, prova 1 (tremore a riposo)\r\n");
+
+  /* Macchina a stati della visita (inizializza anche il DSP della Fase 3) */
+  FSM_Init();
 
   /* USER CODE END 2 */
+
+  /* Initialize led */
+  BSP_LED_Init(LED_GREEN);
+
+  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
+  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
+
+  /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
+  BspCOMInit.BaudRate   = 115200;
+  BspCOMInit.WordLength = COM_WORDLENGTH_8B;
+  BspCOMInit.StopBits   = COM_STOPBITS_1;
+  BspCOMInit.Parity     = COM_PARITY_NONE;
+  BspCOMInit.HwFlowCtl  = COM_HWCONTROL_NONE;
+  if (BSP_COM_Init(COM1, &BspCOMInit) != BSP_ERROR_NONE)
+  {
+    Error_Handler();
+  }
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-      /* 1. Acquisizione (Fase 2): un pacchetto ogni 5 ms */
+      /* Un'iterazione utile ogni 5 ms: AcqSync_Process restituisce 1 quando il pacchetto e' pronto */
       if (AcqSync_Process())
       {
-          Button_Task();
+          /* 1. DSP (Fase 3) */
+          while (AcqSync_GetPacket(&pkt))
+          {
+              NG_DspState_t st = DSP_ProcessPacket(&pkt);
+
+              if (CSV_ENABLE)
+              {
+                  if ((st == DSP_RUNNING) && (dsp_prev != DSP_RUNNING))
+                  {
+                      DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
+                      printf("%s", csv_buf);
+                  }
+                  /* anche l'ultimo campione della prova (transizione RUNNING -> DONE) */
+                  if (((st == DSP_RUNNING) || ((st == DSP_DONE) && (dsp_prev == DSP_RUNNING))) &&
+                      ((pkt.sample_index % CSV_DECIMATION) == 0U))
+                      Csv_Send(&pkt);
+              }
+              dsp_prev = st;
+          }
+
+          /* 2. OLED: riattivazione dopo un guasto e sospensione se assente */
+          if (AcqSync_OledNeedsReinit())
+          {
+              OLED_Init(&hi2c1);
+              FSM_RequestRedraw();
+          }
+          OLED_SetEnabled((AcqSync_GetActiveFaults() & FAULT_OLED_I2C) == 0U);
+
+          /* 3. Invio di al massimo una pagina del display (se un frame e' in corso) */
+          page_sent = OLED_Task();
+
+          /* 4. Macchina a stati: pulsante, LED di guida e disegno di una nuova schermata.
+           *    Il disegno e' consentito solo nei campioni in cui non e' stata inviata una pagina,
+           *    cosi' le due operazioni piu' lunghe non si sommano nello stesso periodo Ts. */
+          FSM_Update(page_sent == 0U);
+
+          /* 5. Comandi dal PC (SETTIME / GETTIME), rifiutati durante una prova */
+          VisitLog_ProcessCommands(FSM_GetState() != FSM_RUN);
+
+          /* 6. LED di stato e di guasto */
           Led_Task();
-      }
-
-      /* 2. Elaborazione (Fase 3): ogni pacchetto alimenta il modulo DSP */
-      while (AcqSync_GetPacket(&pkt))
-      {
-          dsp_state = DSP_ProcessPacket(&pkt);
-
-          if ((dsp_state == DSP_RUNNING) && CSV_ENABLE &&
-              ((pkt.sample_index % CSV_DECIMATION) == 0U))
-          {
-              Csv_Send(&pkt);
-          }
-
-          /* Fine di una prova (transizione RUNNING -> DONE) */
-          if ((dsp_state == DSP_DONE) && (dsp_prev == DSP_RUNNING))
-          {
-              AcqSync_SetFsrContactExpected(0);
-              Print_TestResult(DSP_GetCurrentHand(), DSP_GetCurrentTest());
-              protocol_step++;
-
-              if (protocol_step < PROTOCOL_STEPS)
-                  printf("Premere B1: mano %s, prova %u\r\n",
-                         (protocol[protocol_step].hand == HAND_RIGHT) ? "DX" : "SX",
-                         (unsigned)protocol[protocol_step].test);
-              else
-                  printf("Protocollo completato. Premere B1 per il report\r\n");
-          }
-          dsp_prev = dsp_state;
       }
 
     /* USER CODE END WHILE */
@@ -214,7 +257,44 @@ int main(void)
   */
 void SystemClock_Config(void)
 {
-  /* Lasciare la funzione generata da CubeMX (HCLK = 170 MHz). */
+  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+  /** Configure the main internal regulator output voltage
+  */
+  HAL_PWREx_ControlVoltageScaling(PWR_REGULATOR_VOLTAGE_SCALE1_BOOST);
+
+  /** Initializes the RCC Oscillators according to the specified parameters
+  * in the RCC_OscInitTypeDef structure.
+  */
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
+  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV4;
+  RCC_OscInitStruct.PLL.PLLN = 85;
+  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+  RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
+  RCC_OscInitStruct.PLL.PLLR = RCC_PLLR_DIV2;
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Initializes the CPU, AHB and APB buses clocks
+  */
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
+                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
 }
 
 /* USER CODE BEGIN 4 */
@@ -241,8 +321,23 @@ void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
     AcqSync_AdcErrorCallback(hadc);
 }
 
-/* Invio non bloccante di una riga CSV: se il trasferimento precedente non e' concluso
- * la riga viene scartata (il salto e' visibile nella colonna idx). */
+/* Un byte ricevuto dalla UART: passato al parser dei comandi e ricezione riattivata */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart2)
+    {
+        VisitLog_RxByteISR(uart_rx_byte);
+        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
+    }
+}
+
+/* Errore UART (es. overrun in ricezione): la HAL interrompe la ricezione, che va riattivata */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart2)
+        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
+}
+
 static void Csv_Send(const SensorPacket_t *pkt)
 {
     int n;
@@ -252,117 +347,24 @@ static void Csv_Send(const SensorPacket_t *pkt)
         csv_dropped++;
         return;
     }
-
     n = DSP_FormatCsvLine(csv_buf, CSV_BUF_LEN, pkt);
     if ((n > 0) && (n < (int)CSV_BUF_LEN))
         HAL_UART_Transmit_DMA(&huart2, (uint8_t *)csv_buf, (uint16_t)n);
 }
 
-/* Avanzamento del protocollo con B1 */
-static void Protocol_NextStep(void)
-{
-    DiagnosticReport_t rep;
-
-    if (DSP_GetState() == DSP_RUNNING)
-        return;                                     /* prova in corso: pressione ignorata */
-
-    if (protocol_step >= PROTOCOL_STEPS)
-    {
-        DSP_BuildReport(&rep);
-        Print_Report(&rep);
-        printf("CSV scartate: %lu. Premere B1 per un nuovo protocollo\r\n", (unsigned long)csv_dropped);
-        DSP_Init(NULL);
-        protocol_step = 0;
-        csv_dropped = 0;
-        return;
-    }
-
-    /* Il controllo FSR scollegato (Fase 2) e' attivo solo nelle prove con contatto */
-    AcqSync_SetFsrContactExpected((protocol[protocol_step].test != TEST_REST) ? 1U : 0U);
-
-    if (CSV_ENABLE)
-    {
-        DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
-        printf("%s", csv_buf);
-    }
-    DSP_StartTest(protocol[protocol_step].hand, protocol[protocol_step].test);
-}
-
-static void Print_TestResult(NG_Hand_t hand, NG_Test_t test)
-{
-    const HandMetrics_t *m = DSP_GetHandMetrics(hand);
-    const char *h = (hand == HAND_RIGHT) ? "DX" : "SX";
-
-    switch (test)
-    {
-        case TEST_REST:
-            printf("# %s P1 valida=%u rilassata=%.0f%% tremore_rms=%.4f g f=%.2f Hz\r\n",
-                   h, m->rest_valid, 100.0f * m->rest_relaxed_frac, m->tremor_rms_g, m->tremor_freq_hz);
-            break;
-        case TEST_PINCH:
-            printf("# %s P2 valida=%u picco=%.2f V instab=%.4f V (%.2f%%) rilascio=%.1f ms\r\n",
-                   h, m->pinch_valid, m->pinch_peak_v, m->instab_rms_v, m->instab_pct, m->release_ms);
-            break;
-        case TEST_TAPPING:
-            printf("# %s P3 valida=%u colpi=%u f=%.2f Hz SE_amp=%.1f%% SE_vel=%.1f%%\r\n",
-                   h, m->tap_valid, m->tap_count, m->tap_freq_hz, m->se_amp_pct, m->se_vel_pct);
-            break;
-        default:
-            break;
-    }
-}
-
-static void Print_Report(const DiagnosticReport_t *rep)
-{
-    printf("\r\n# ===== REPORT NEUROGRIP (orientativo, non diagnostico) =====\r\n");
-    printf("# AI tremore=%.1f%% instab=%.1f%% rilascio=%.1f%% f_tap=%.1f%%\r\n",
-           rep->ai_tremor_pct, rep->ai_instab_pct, rep->ai_release_pct, rep->ai_tap_freq_pct);
-    printf("# diff SE amp=%.1f pp, SE vel=%.1f pp\r\n", rep->diff_se_amp_pp, rep->diff_se_vel_pp);
-    printf("# alert DX=0x%04X SX=0x%04X totale=0x%04X\r\n",
-           rep->hand[HAND_RIGHT].alert_flags, rep->hand[HAND_LEFT].alert_flags, rep->alert_flags);
-    printf("# score DX=%u SX=%u globale=%u lato piu' interessato=%s\r\n",
-           rep->hand[HAND_RIGHT].score, rep->hand[HAND_LEFT].score, rep->score_global,
-           (rep->more_affected == HAND_RIGHT) ? "DX" : (rep->more_affected == HAND_LEFT) ? "SX" : "-");
-}
-
-/* Antirimbalzo (come in Fase 2): la pressione avanza il protocollo */
-static void Button_Task(void)
-{
-    static GPIO_PinState last_read   = GPIO_PIN_RESET;
-    static GPIO_PinState last_stable = GPIO_PIN_RESET;
-    static uint8_t count = 0;
-    GPIO_PinState now = HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN);
-
-    if (now == last_read)
-    {
-        if (count < BUTTON_STABLE_SAMPLES)
-            count++;
-    }
-    else
-    {
-        count = 0;
-        last_read = now;
-    }
-
-    if ((count == BUTTON_STABLE_SAMPLES) && (now != last_stable))
-    {
-        last_stable = now;
-        if (now == GPIO_PIN_SET)
-            Protocol_NextStep();
-    }
-}
-
-/* LED (come in Fase 2); durante una prova LD2 resta acceso fisso */
+/* LD2: acceso fisso durante una prova, lampeggio 1 Hz a riposo, 5 Hz con guasti attivi.
+ * LED esterni PC0 (FSR) e PC3 (I2C) accesi in presenza dei rispettivi guasti.
+ * Aggiornamento RTC: PC3 si accende anche se il DS1307 non e' disponibile (FAULT_RTC). */
 static void Led_Task(void)
 {
     static uint16_t hb_count = 0;
-    uint16_t faults = AcqSync_GetActiveFaults();
+    uint16_t faults = AcqSync_GetActiveFaults() | (VisitLog_RtcOk() ? 0U : FAULT_RTC);
     uint16_t hb_period = (faults != FAULT_NONE) ? HEARTBEAT_FAULT_SAMPLES : HEARTBEAT_OK_SAMPLES;
 
     HAL_GPIO_WritePin(LED_FSR_PORT, LED_FSR_PIN, (faults & FAULT_MASK_FSR) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(LED_I2C_PORT, LED_I2C_PIN, (faults & FAULT_MASK_I2C) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(LED_I2C_PORT, LED_I2C_PIN, (faults & (FAULT_MASK_I2C | FAULT_RTC)) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 
-    if ((DSP_GetState() == DSP_RUNNING) && (faults == FAULT_NONE))
+    if ((FSM_GetState() == FSM_RUN) && ((faults & (uint16_t)~FAULT_RTC) == FAULT_NONE))
     {
         HAL_GPIO_WritePin(LED_STATUS_PORT, LED_STATUS_PIN, GPIO_PIN_SET);
     }
@@ -394,8 +396,14 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
-
-#ifdef  USE_FULL_ASSERT
+#ifdef USE_FULL_ASSERT
+/**
+  * @brief  Reports the name of the source file and the source line number
+  *         where the assert_param error has occurred.
+  * @param  file: pointer to the source file name
+  * @param  line: assert_param error line source number
+  * @retval None
+  */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */

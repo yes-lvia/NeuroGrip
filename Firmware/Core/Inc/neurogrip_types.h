@@ -2,6 +2,7 @@
  * neurogrip_types.h
  *
  *  NeuroGrip - Fase 2: acquisizione sincrona e fault handling
+ *  Aggiornamento RTC: aggiunto FAULT_RTC (DS1307 su I2C3).
  *  Strutture dati e costanti condivise tra i moduli (acq_sync, mpu6500, main, DSP Fase 3).
  */
 
@@ -31,7 +32,10 @@ typedef enum
     FAULT_OLED_I2C   = 0x0010U,  /* OLED SSD1306 non risponde all'indirizzo 0x3C                        */
     FAULT_ADC        = 0x0020U,  /* catena TIM6-ADC1-DMA ferma (nessun campione entro 4*Ts)             */
     FAULT_DEADLINE   = 0x0040U,  /* il main loop non ha servito un campione entro Ts (campione perso)   */
-    FAULT_RING_FULL  = 0x0080U   /* ring buffer pieno: pacchetto scartato (consumatore troppo lento)    */
+    FAULT_RING_FULL  = 0x0080U,  /* ring buffer pieno: pacchetto scartato (consumatore troppo lento)    */
+    FAULT_RTC        = 0x0100U   /* DS1307 assente, non raggiungibile su I2C3 o con ora non impostata.
+                                  * Aggiornamento RTC: non e' generato da acq_sync e non interrompe le
+                                  * prove; i dati restano validi ma senza data e ora assolute.        */
 } NG_Fault_t;
 
 /* Maschere di gruppo, usate per pilotare i LED di segnalazione */

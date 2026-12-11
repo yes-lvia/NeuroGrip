@@ -1,0 +1,13 @@
+../Core/Src/visit_log.c:31:16:day_of_week	16	static
+../Core/Src/visit_log.c:39:16:read_rtc	16	static
+../Core/Src/visit_log.c:45:13:format_time	56	static
+../Core/Src/visit_log.c:51:13:cmd_settime	88	static
+../Core/Src/visit_log.c:88:9:VisitLog_Init	24	static
+../Core/Src/visit_log.c:101:9:VisitLog_RtcOk	4	static
+../Core/Src/visit_log.c:106:6:VisitLog_Now	24	static
+../Core/Src/visit_log.c:116:6:VisitLog_NewVisit	48	static
+../Core/Src/visit_log.c:134:13:VisitLog_GetVisitId	4	static
+../Core/Src/visit_log.c:135:13:VisitLog_GetVisitStart	4	static
+../Core/Src/visit_log.c:137:6:VisitLog_Event	56	static
+../Core/Src/visit_log.c:151:6:VisitLog_RxByteISR	16	static
+../Core/Src/visit_log.c:174:6:VisitLog_ProcessCommands	40	static

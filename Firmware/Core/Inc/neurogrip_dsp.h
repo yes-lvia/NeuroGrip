@@ -180,6 +180,7 @@ typedef struct
  * ------------------------------------------------------------------------- */
 void                 DSP_Init(const DSP_Config_t *cfg);
 uint8_t              DSP_StartTest(NG_Hand_t hand, NG_Test_t test);
+void                 DSP_AbortTest(void);       /* Fase 4: annulla la prova in corso senza calcolare metriche */
 NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);
 NG_DspState_t        DSP_GetState(void);
 NG_Test_t            DSP_GetCurrentTest(void);

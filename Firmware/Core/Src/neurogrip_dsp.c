@@ -543,6 +543,14 @@ NG_DspState_t DSP_ProcessPacket(const SensorPacket_t *pkt)
     return state;
 }
 
+/* Fase 4: interruzione della prova (es. guasto di un sensore). Le metriche gia' salvate
+ * per questa mano non vengono modificate; la prova potra' essere ripetuta con DSP_StartTest. */
+void DSP_AbortTest(void)
+{
+    if (state == DSP_RUNNING)
+        state = DSP_IDLE;
+}
+
 NG_DspState_t DSP_GetState(void)        { return state; }
 NG_Test_t     DSP_GetCurrentTest(void)  { return cur_test; }
 NG_Hand_t     DSP_GetCurrentHand(void)  { return cur_hand; }

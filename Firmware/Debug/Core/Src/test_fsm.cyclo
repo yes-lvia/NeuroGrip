@@ -1,0 +1,15 @@
+../Core/Src/test_fsm.c:58:13:guide_led	1
+../Core/Src/test_fsm.c:65:19:button_poll	12
+../Core/Src/test_fsm.c:105:13:enter	1
+../Core/Src/test_fsm.c:112:17:test_ticks	3
+../Core/Src/test_fsm.c:122:16:test_valid	3
+../Core/Src/test_fsm.c:132:13:print_result	4
+../Core/Src/test_fsm.c:147:13:print_report	1
+../Core/Src/test_fsm.c:157:13:reset_visit	1
+../Core/Src/test_fsm.c:172:13:draw	12
+../Core/Src/test_fsm.c:215:13:next_step	3
+../Core/Src/test_fsm.c:238:13:run_tick	12
+../Core/Src/test_fsm.c:319:6:FSM_Init	1
+../Core/Src/test_fsm.c:330:13:FSM_GetState	1
+../Core/Src/test_fsm.c:335:6:FSM_RequestRedraw	1
+../Core/Src/test_fsm.c:340:6:FSM_Update	31
