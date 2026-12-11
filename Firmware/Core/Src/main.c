@@ -67,7 +67,7 @@
 
 /* Streaming CSV (Fase 3). Richiede USART2 a 921600 baud, TX in DMA e interrupt USART2 nel .ioc.
  * Aggiornamento: attivo, perche' la registrazione della visita avviene sul PC. */
-#define CSV_ENABLE              1U
+#define CSV_ENABLE              0U
 #define CSV_DECIMATION          1U
 #define CSV_BUF_LEN             128U
 #define UART_WAIT_MS            10U
