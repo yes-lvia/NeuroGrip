@@ -53,11 +53,13 @@ typedef struct
 #define LED_I2C_PORT            GPIOC
 #define LED_I2C_PIN             GPIO_PIN_1
 
+/* Stampa dei biomarcatori alla fine di ogni prova*/
+#define CSV_ENABLE 0U
+
 /* Pulsante utente B1 */
 #define BUTTON_PORT             GPIOC
 #define BUTTON_PIN              GPIO_PIN_13
 #define BUTTON_STABLE_SAMPLES   4U
-
 #define HEARTBEAT_OK_SAMPLES    100U
 #define HEARTBEAT_FAULT_SAMPLES 20U
 
