@@ -139,19 +139,36 @@ static HAL_StatusTypeDef send_page(uint8_t page)
 
 HAL_StatusTypeDef OLED_Init(I2C_HandleTypeDef *hi2c)
 {
+    const uint8_t display_on = 0xAF;
+
     if (hi2c == NULL)
         return HAL_ERROR;
-
     i2c_oled = hi2c;
     busy = 0;
 
+    /* 1. Configurazione con il display spento */
     if (write_bytes(SSD1306_CTRL_CMD, init_cmds, sizeof(init_cmds)) != HAL_OK)
     {
         enabled = 0;
         err_count++;
         return HAL_ERROR;
     }
+
+    /* 2. Scrittura delle 8 pagine della memoria (all'avvio: schermo nero) */
     enabled = 1;
+    if (OLED_FlushBlocking() != HAL_OK)
+    {
+        enabled = 0;        /* il display resta spento */
+        return HAL_ERROR;
+    }
+
+    /* 3. Accensione solo a memoria scritta */
+    if (write_bytes(SSD1306_CTRL_CMD, &display_on, 1) != HAL_OK)
+    {
+        enabled = 0;
+        err_count++;
+        return HAL_ERROR;
+    }
     return HAL_OK;
 }
 

@@ -17,7 +17,7 @@ Con ottimizzazione `-Os`: flash ~54 kB su 512 kB, RAM ~30 kB su 128 kB.
 | 2 | USART2 in modalità **RS485** (`HAL_RS485Ex_Init`, PA1 = USART2_DE). | PA1 pilotato come Driver Enable senza alcun transceiver RS485. | Modalità asincrona semplice (`HAL_UART_Init`), PA1 libero. | Esempi UART |
 | 3 | ADC1 + DMA: DMA in modalità **NORMAL** con lunghezza 1 e `DMAContinuousRequests = DISABLE`. | Dopo il primo campione il DMA si ferma (DMACFG = 0, modalità one-shot); il watchdog di `acq_sync` riavvia la catena ogni ~20 ms. Campionamento effettivo ~40–45 Hz invece di 200 Hz: durate delle prove e filtri (progettati per fs = 200 Hz) non corretti. | `DMA_CIRCULAR` + `DMAContinuousRequests = ENABLE` + `ADC_OVR_DATA_OVERWRITTEN`, come in `UART_BiosignalMonitoring_1`. | Teoria p. 176 e 178 (timer + ADC + DMA circolare) |
 | 4 | Interrupt ADC1_2 non abilitato nell'NVIC. | `HAL_ADC_ErrorCallback` (overrun) non viene mai chiamata: `AcqSync_AdcErrorCallback` non è operativa. | `ADC1_2_IRQn` abilitato, handler in `stm32g4xx_it.c`. | Teoria p. 181 (overrun e riavvio) |
-| 5 | I2C3 (DS1307) in **Fast mode 400 kHz**. | Il DS1307 supporta solo lo standard mode (0–100 kHz). Anche il commento in `main.c` e `ds1307.c` indicava 100 kHz. | I2C3 in Standard mode, `Timing = 0x30A0A7FB` (100 kHz con I2CCLK = 170 MHz). I2C1 (OLED + MPU-6500) resta a 400 kHz. | Teoria p. 228 e 236 |
+| 5 | I2C3 (DS1307) in **Fast mode 400 kHz**. | Il DS1307 supporta solo lo standard mode (0–100 kHz). Anche il commento in `main.c` e `ds1307.c` indicava 100 kHz. | I2C3 in Standard mode, `Timing = 0x40B285C2` (100 kHz con I2CCLK = 170 MHz). I2C1 (OLED + MPU-6500) resta a 400 kHz. | Teoria p. 228 e 236 |
 | 6 | Tempo di campionamento del canale FSR = **2.5 cicli** (59 ns). | Il partitore FSR ha impedenza di uscita fino a ~10 kΩ: il condensatore di campionamento non si carica, la lettura risulta sottostimata e dipendente dal valore precedente. | `ADC_SAMPLETIME_247CYCLES_5` (~5.8 µs a 42.5 MHz). A 200 Hz il tempo di conversione non ha effetti. | Teoria p. 99 e 103 (t_C = (R_ADC + R_IN)·C_ADC, tempo per canale) |
 | 7 | PC1 configurato come uscita e mai usato (residuo dei LED esterni rimossi). | Nessun effetto funzionale, incongruenza con la documentazione. | PC1 rimosso. | – |
 | 8 | `CSV_ENABLE = 0` mentre il commento indica lo streaming attivo per la registrazione su PC. | Al PC arrivano solo eventi e risultati, non i segnali. | `CSV_ENABLE = 1`. | Scelta di progetto (registrazione su PC) |
@@ -150,3 +150,16 @@ Catena TIM6 → TRGO → ADC → DMA circolare; driver DS1307 del corso con modi
 contatore (p. 57); biquad Butterworth DF-II T (p. 296–297); RMS in banda (p. 304); picchi con soglia
 relativa (p. 300–301); riavvio dopo overrun (p. 181); flag tra ISR e main loop (p. 160); progetto
 modulare in file .c/.h (p. 53).
+
+---
+
+## 6. Display OLED: schermo pieno di punti casuali
+
+All'accensione la memoria del display (GDDRAM) contiene valori casuali. `OLED_Init` inviava il comando
+di accensione 0xAF in coda alla configurazione, prima di aver scritto la memoria: se la scrittura delle
+pagine falliva (bus I2C1 instabile), restava visibile il contenuto casuale.
+
+Correzione in `OLED_Init`: configurazione a display spento, scrittura bloccante delle 8 pagine
+(`OLED_FlushBlocking`, ~25 ms), accensione solo se la scrittura è riuscita. Se il bus non risponde
+il display resta spento e il guasto è segnalato da `FAULT_OLED_I2C`. La correzione elimina i punti
+ma non la causa del guasto, che è nel collegamento del bus I2C1.

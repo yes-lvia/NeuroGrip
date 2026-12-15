@@ -24,7 +24,7 @@
  * Parametri del display
  * ------------------------------------------------------------------------- */
 #define SSD1306_I2C_ADDR        (0x3CU << 1)    /* indirizzo a 7 bit 0x3C (SA0 = 0), shiftato per la HAL */
-#define SSD1306_TIMEOUT_MS      5U              /* una pagina richiede ~3 ms a 400 kHz */
+#define SSD1306_TIMEOUT_MS      5U
 #define SSD1306_WIDTH           128U
 #define SSD1306_HEIGHT          64U
 #define SSD1306_PAGES           8U              /* 8 pagine da 8 righe di pixel */

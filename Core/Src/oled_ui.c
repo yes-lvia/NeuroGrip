@@ -99,8 +99,9 @@ static const uint8_t init_cmds[] =
     0xD9, 0xF1,     /* pre-charge con charge pump interna                    */
     0xDB, 0x20,     /* VCOMH deselect ~0.77 VCC (valore di reset)            */
     0xA4,           /* uscita da RAM (non "entire display ON")               */
-    0xA6,           /* display normale (non invertito)                       */
-    0xAF            /* display ON                                            */
+    0xA6            /* display normale (non invertito)                       */
+    /* Il comando 0xAF (display ON) e' inviato da OLED_Init solo dopo aver scritto
+     * tutta la memoria del display: la GDDRAM all'accensione contiene valori casuali */
 };
 
 
@@ -142,13 +143,32 @@ HAL_StatusTypeDef OLED_Init(I2C_HandleTypeDef *hi2c)
     i2c_oled = hi2c;
     busy = 0;
 
+    const uint8_t display_on = 0xAF;
+
+    /* 1. Configurazione, con il display ancora spento */
     if (write_bytes(SSD1306_CTRL_CMD, init_cmds, sizeof(init_cmds)) != HAL_OK)
     {
         enabled = 0;
         err_count++;
         return HAL_ERROR;
     }
+
+    /* 2. Scrittura di tutte le 8 pagine della GDDRAM (~25 ms a 400 kHz): all'avvio il
+     *    framebuffer e' vuoto (schermo nero), dopo un guasto contiene l'ultima schermata */
     enabled = 1;
+    if (OLED_FlushBlocking() != HAL_OK)
+    {
+        enabled = 0;        /* il display resta spento: nessun contenuto casuale visibile */
+        return HAL_ERROR;
+    }
+
+    /* 3. Accensione */
+    if (write_bytes(SSD1306_CTRL_CMD, &display_on, 1) != HAL_OK)
+    {
+        enabled = 0;
+        err_count++;
+        return HAL_ERROR;
+    }
     return HAL_OK;
 }
 
