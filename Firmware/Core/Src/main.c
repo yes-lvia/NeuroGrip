@@ -28,6 +28,7 @@
 #include "oled_ui.h"
 #include "test_fsm.h"
 #include "visit_log.h"
+#include "ds1307.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,10 +49,12 @@
 mediante DMA e l'abilitazione degli interrupt USART2 nel file .ioc.
 La funzionalità è attiva, poiché la registrazione dei dati relativi
 alla visita viene gestita direttamente dal PC. */
-#define CSV_ENABLE              0U
+#define CSV_ENABLE              1U
 #define CSV_DECIMATION          1U
 #define CSV_BUF_LEN             128U
 #define UART_WAIT_MS            10U
+
+#define RTC_SET_TIME            0U //imposta a 1 quando metti la batteria, fai run, e poi imposta a 0 di nuovo sennò si aggiorna ogni volta che lo accendi con la data vecchia
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -61,13 +64,13 @@ alla visita viene gestita direttamente dal PC. */
 
 /* Private variables ---------------------------------------------------------*/
 
-COM_InitTypeDef BspCOMInit;
-
 /* USER CODE BEGIN PV */
 static uint16_t last_faults = FAULT_NONE;
 static char     csv_buf[CSV_BUF_LEN];
-static uint32_t csv_dropped = 0;
-static uint8_t  uart_rx_byte;
+static const DS1307_DateTimeTypeDef rtc_time =
+{
+    .seconds = 0, .minutes = 0, .hours = 12, .day = 5, .date = 17, .month = 12, .year = 26
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -126,20 +129,17 @@ int main(void)
   printf("\r\nNeuroGrip - Fase 4\r\n");
 
   /* OLED: inizializzazione e pulizia della RAM del display prima di avviare il campionamento */
-  if (OLED_Init(&hi2c1) == HAL_OK)
-  {
-      OLED_Clear();
-      OLED_FlushBlocking();
-  }
-  else
-  {
+  if (OLED_Init(&hi2c1) != HAL_OK)
       printf("OLED non rilevato\r\n");
-  }
 
-  /* RTC DS1307 su I2C3 e ricezione dei comandi dal PC (prima dell'avvio del campionamento) */
+  /* RTC DS1307 su I2C3 (prima dell'avvio del campionamento) */
+  if (RTC_SET_TIME)
+  {
+      if ((ds1307rtc_init(&hi2c3) != DS1307_OK) || (ds1307rtc_set_date_time(&rtc_time) != DS1307_OK))
+          printf("Errore impostazione DS1307\r\n");
+  }
   if (!VisitLog_Init(&hi2c3))
-      printf("# DS1307 assente o ora non impostata: usare SETTIME o neurogrip_logger.py\r\n");
-  HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
+      printf("# DS1307 assente o ora non impostata\r\n");
 
   /* Avvio dell'acquisizione a 200 Hz */
   if (AcqSync_Init(&hadc1, &htim6, &hi2c1) != HAL_OK)
@@ -154,49 +154,29 @@ int main(void)
 
   /* USER CODE END 2 */
 
-  /* Initialize led */
-  BSP_LED_Init(LED_GREEN);
-
-  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
-  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
-
-  /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
-  BspCOMInit.BaudRate   = 115200;
-  BspCOMInit.WordLength = COM_WORDLENGTH_8B;
-  BspCOMInit.StopBits   = COM_STOPBITS_1;
-  BspCOMInit.Parity     = COM_PARITY_NONE;
-  BspCOMInit.HwFlowCtl  = COM_HWCONTROL_NONE;
-  if (BSP_COM_Init(COM1, &BspCOMInit) != BSP_ERROR_NONE)
-  {
-    Error_Handler();
-  }
-
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
       /* Un'iterazione utile ogni 5 ms: AcqSync_Process restituisce 1 quando il pacchetto e' pronto */
-      if (AcqSync_Process())
+      if (AcqSync_Process(&pkt))
       {
           /* 1. DSP */
-          while (AcqSync_GetPacket(&pkt))
+          NG_DspState_t st = DSP_ProcessPacket(&pkt);
+
+          if (CSV_ENABLE)
           {
-              NG_DspState_t st = DSP_ProcessPacket(&pkt);
-
-              if (CSV_ENABLE)
+              if ((st == DSP_RUNNING) && (dsp_prev != DSP_RUNNING))
               {
-                  if ((st == DSP_RUNNING) && (dsp_prev != DSP_RUNNING))
-                  {
-                      DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
-                      printf("%s", csv_buf);
-                  }
-
-                  if (((st == DSP_RUNNING) || ((st == DSP_DONE) && (dsp_prev == DSP_RUNNING))) &&
-                      ((pkt.sample_index % CSV_DECIMATION) == 0U))
-                      Csv_Send(&pkt);
+                  DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
+                  printf("%s", csv_buf);
               }
-              dsp_prev = st;
+
+              if (((st == DSP_RUNNING) || ((st == DSP_DONE) && (dsp_prev == DSP_RUNNING))) &&
+                  ((pkt.sample_index % CSV_DECIMATION) == 0U))
+                  Csv_Send(&pkt);
           }
+          dsp_prev = st;
 
           /* OLED: riattivazione dopo un guasto e sospensione se assente */
           if (AcqSync_OledNeedsReinit())
@@ -213,9 +193,6 @@ int main(void)
            *    Il disegno e' consentito solo nei campioni in cui non e' stata inviata una pagina,
            *    cosi' le due operazioni piu' lunghe non si sommino nello stesso periodo Ts. */
           FSM_Update(page_sent == 0U);
-
-          /*   Comandi dal PC rifiutati durante una prova */
-          VisitLog_ProcessCommands(FSM_GetState() != FSM_RUN);
 
           /*   Messaggi di guasto */
           Status_Task();
@@ -297,32 +274,12 @@ void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
     AcqSync_AdcErrorCallback(hadc);
 }
 
-/* Un byte ricevuto dalla UART: passato al parser dei comandi e ricezione riattivata */
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
-{
-    if (huart == &huart2)
-    {
-        VisitLog_RxByteISR(uart_rx_byte);
-        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
-    }
-}
-
-/* Errore UART (es. overrun in ricezione): la HAL interrompe la ricezione, che va riattivata */
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
-    if (huart == &huart2)
-        HAL_UART_Receive_IT(&huart2, &uart_rx_byte, 1);
-}
-
 static void Csv_Send(const SensorPacket_t *pkt)
 {
     int n;
 
     if (huart2.gState != HAL_UART_STATE_READY)
-    {
-        csv_dropped++;
         return;
-    }
     n = DSP_FormatCsvLine(csv_buf, CSV_BUF_LEN, pkt);
     if ((n > 0) && (n < (int)CSV_BUF_LEN))
         HAL_UART_Transmit_DMA(&huart2, (uint8_t *)csv_buf, (uint16_t)n);

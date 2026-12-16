@@ -133,8 +133,8 @@ static void print_result(NG_Hand_t h, NG_Test_t t, const HandMetrics_t *m)
         printf("# %s P1 valida=%u rilassata=%.0f%% tremore=%.4f g f=%.2f Hz\r\n", hn, m->rest_valid,
                (double)(100.0f * m->rest_relaxed_frac), (double)m->tremor_rms_g, (double)m->tremor_freq_hz);
     else if (t == TEST_PINCH)
-        printf("# %s P2 valida=%u picco=%.2f V instab=%.2f%% rilascio=%.1f ms\r\n", hn, m->pinch_valid,
-               (double)m->pinch_peak_v, (double)m->instab_pct, (double)m->release_ms);
+        printf("# %s P2 valida=%u picco=%.0f uS instab=%.2f%% rilascio=%.1f ms\r\n", hn, m->pinch_valid,
+               (double)m->pinch_peak_us, (double)m->instab_pct, (double)m->release_ms);
     else
         printf("# %s P3 valida=%u colpi=%u f=%.2f Hz SE_amp=%.1f%% SE_vel=%.1f%%\r\n", hn, m->tap_valid,
                m->tap_count, (double)m->tap_freq_hz, (double)m->se_amp_pct, (double)m->se_vel_pct);
@@ -146,8 +146,19 @@ static void print_report(const DiagnosticReport_t *r)
     printf("# REPORT AI tre=%.1f ins=%.1f ril=%.1f tap=%.1f dSEa=%.1f dSEv=%.1f\r\n",
            (double)r->ai_tremor_pct, (double)r->ai_instab_pct, (double)r->ai_release_pct,
            (double)r->ai_tap_freq_pct, (double)r->diff_se_amp_pp, (double)r->diff_se_vel_pp);
-    printf("# REPORT alert=0x%04X score DX=%u SX=%u G=%u\r\n", r->alert_flags,
-           r->hand[HAND_RIGHT].score, r->hand[HAND_LEFT].score, r->score_global);
+    printf("# REPORT alert=0x%04X score", r->alert_flags);
+    if (r->hand[HAND_RIGHT].score_valid)
+        printf(" DX=%u", r->hand[HAND_RIGHT].score);
+    else
+        printf(" DX=--");
+    if (r->hand[HAND_LEFT].score_valid)
+        printf(" SX=%u", r->hand[HAND_LEFT].score);
+    else
+        printf(" SX=--");
+    if (r->hand[HAND_RIGHT].score_valid || r->hand[HAND_LEFT].score_valid)
+        printf(" G=%u\r\n", r->score_global);
+    else
+        printf(" G=--\r\n");
 }
 
 static void reset_visit(void)
@@ -192,12 +203,8 @@ static void draw(void)
             if (report_page < 2U)
                 UI_Report(report_page, &report);
             else
-            {
-                AcqSync_Stats_t s;
-                AcqSync_GetStats(&s);
                 UI_VisitInfo(VisitLog_GetVisitId(), VisitLog_GetVisitStart(),
-                             s.missed_samples, s.dropped_packets, VisitLog_RtcOk());
-            }
+                             AcqSync_GetMissedSamples(), VisitLog_RtcOk());
             break;
         case FSM_FAULT:
             UI_Fault(fault_snapshot & FSM_ABORT_FAULTS, AcqSync_GetActiveFaults() & FSM_ABORT_FAULTS);
@@ -370,8 +377,7 @@ void FSM_Update(uint8_t may_draw)
                 redraw = 1;                         /* aggiorna il numero del conto alla rovescia */
             if (ticks >= READY_TICKS)
             {
-                /* Prova 3: controllo "FSR scollegato" attivo per tutta la durata */
-                AcqSync_SetFsrContactExpected((t == TEST_TAPPING) ? 1U : 0U);
+                AcqSync_SetFsrContactExpected(0);
                 VisitLog_Event("TEST_START", (int8_t)h, (uint8_t)t);   /* prima dell'avvio: la lettura RTC non cade nella prova */
                 DSP_StartTest(h, t);
                 cue = NULL;

@@ -18,7 +18,7 @@
 const DSP_Config_t DSP_DEFAULT_CONFIG =
 {
     /* Prova 1 */
-    .rest_fsr_max_v          = 0.15f,
+    .rest_fsr_max_us         = 4.8f,
     .rest_min_relaxed_frac   = 0.90f,
     .tremor_zc_deadband_g    = 0.002f,
     .tremor_rms_alert_g      = 0.010f,
@@ -26,15 +26,16 @@ const DSP_Config_t DSP_DEFAULT_CONFIG =
     .tremor_f_max_hz         = 7.5f,
 
     /* Prova 2 */
-    .pinch_min_peak_v        = 0.50f,
+    .pinch_min_peak_us       = 17.9f,
     .pinch_hold_skip_s       = 0.50f,
     .pinch_min_hold_s        = 1.00f,
     .release_alert_ms        = 300.0f,
     .instab_alert_pct        = 5.0f,
 
     /* Prova 3 */
-    .tap_th_high_v           = 0.50f,
-    .tap_th_low_v            = 0.25f,
+    .tap_min_range_us        = 4.8f,
+    .tap_th_high_frac        = 0.20f,
+    .tap_th_low_frac         = 0.10f,
     .tap_refractory_ms       = 120.0f,
     .tap_gyro_min_dps        = 5.0f,
     .tap_decrement_alert_pct = 20.0f,
@@ -52,7 +53,7 @@ const DSP_Config_t DSP_DEFAULT_CONFIG =
     .score_tap_freq_hz       = { 4.0f,   3.0f,   2.0f,   1.0f   }
 };
 
-/* Fault che invalidano ciascun canale (FAULT_OLED_I2C, FAULT_DEADLINE e FAULT_RING_FULL
+/* Fault che invalidano ciascun canale (FAULT_OLED_I2C e FAULT_DEADLINE
  * non alterano il valore misurato e non bloccano i filtri) */
 #define FSR_FAULT_MASK      (FAULT_FSR_OPEN | FAULT_FSR_SHORT | FAULT_ADC)
 #define IMU_FAULT_MASK      (FAULT_IMU_I2C | FAULT_IMU_ID)
@@ -77,17 +78,17 @@ static HandMetrics_t  metrics[2];
 static DSP_Outputs_t  out;
 
 /* Filtri */
-static Biquad_t f_fsr_lp, f_fsr_bp, f_acc_bp, f_gyro_lp[3];
+static Biquad_t f_fsr_lp, f_fsr_bp, f_acc_bp[3], f_gyro_lp[3];
 static uint8_t  prime_fsr = 1, prime_imu = 1;
 
 /* Prova 1 */
-static RmsAcc_t    rms_tremor;
-static ZeroCross_t zc_tremor;
+static RmsAcc_t    rms_tremor[3];
+static ZeroCross_t zc_tremor[3];
 static uint32_t    n_used, n_relaxed;
 
-/* Prova 2: segnali filtrati memorizzati (2 x 2000 float = 16 kB) */
-static float buf_lp[DSP_PINCH_SAMPLES];
+static float buf_lp[DSP_TAP_SAMPLES];
 static float buf_bp[DSP_PINCH_SAMPLES];
+static float buf_gyro[DSP_TAP_SAMPLES];
 
 /* Prova 3 */
 static PeakDet_t peak_det;
@@ -95,7 +96,6 @@ static float     tap_amp[DSP_MAX_TAPS];
 static float     tap_vel[DSP_MAX_TAPS];
 static uint32_t  tap_idx[DSP_MAX_TAPS];
 static uint16_t  n_taps;
-static float     gyro_cycle_max;
 
 
 /* ===========================================================================
@@ -165,12 +165,12 @@ static void filter_packet(const SensorPacket_t *pkt)
     {
         if (prime_fsr)
         {
-            Biquad_Init(&f_fsr_lp, &BQ_FSR_LP_15HZ,  pkt->fsr_voltage);
-            Biquad_Init(&f_fsr_bp, &BQ_FSR_BP_4_8HZ, pkt->fsr_voltage);
+            Biquad_Init(&f_fsr_lp, &BQ_FSR_LP_15HZ,  pkt->fsr_conductance);
+            Biquad_Init(&f_fsr_bp, &BQ_FSR_BP_4_8HZ, pkt->fsr_conductance);
             prime_fsr = 0;
         }
-        out.fsr_lp = Biquad_Process(&f_fsr_lp, pkt->fsr_voltage);
-        out.fsr_bp = Biquad_Process(&f_fsr_bp, pkt->fsr_voltage);
+        out.fsr_lp = Biquad_Process(&f_fsr_lp, pkt->fsr_conductance);
+        out.fsr_bp = Biquad_Process(&f_fsr_bp, pkt->fsr_conductance);
     }
     else
     {
@@ -186,22 +186,31 @@ static void filter_packet(const SensorPacket_t *pkt)
 
         if (prime_imu)
         {
-            Biquad_Init(&f_acc_bp, &BQ_ACC_BP_4_6HZ, out.acc_mag);
             for (uint8_t i = 0; i < 3U; i++)
+            {
+                Biquad_Init(&f_acc_bp[i], &BQ_ACC_BP_4_6HZ, a[i]);
                 Biquad_Init(&f_gyro_lp[i], &BQ_GYRO_LP_10HZ, pkt->gyro_dps[i]);
+            }
             prime_imu = 0;
         }
-        out.acc_bp = Biquad_Process(&f_acc_bp, out.acc_mag);
         for (uint8_t i = 0; i < 3U; i++)
+        {
+            out.acc_axis_bp[i] = Biquad_Process(&f_acc_bp[i], a[i]);
             out.gyro_lp[i] = Biquad_Process(&f_gyro_lp[i], pkt->gyro_dps[i]);
+        }
     }
     else
     {
-        out.acc_bp = Biquad_Hold(&f_acc_bp);
         for (uint8_t i = 0; i < 3U; i++)
+        {
+            out.acc_axis_bp[i] = Biquad_Hold(&f_acc_bp[i]);
             out.gyro_lp[i] = Biquad_Hold(&f_gyro_lp[i]);
+        }
     }
 
+    out.acc_bp = sqrtf(out.acc_axis_bp[0] * out.acc_axis_bp[0] +
+                       out.acc_axis_bp[1] * out.acc_axis_bp[1] +
+                       out.acc_axis_bp[2] * out.acc_axis_bp[2]);
     out.gyro_mag = sqrtf(out.gyro_lp[0] * out.gyro_lp[0] +
                          out.gyro_lp[1] * out.gyro_lp[1] +
                          out.gyro_lp[2] * out.gyro_lp[2]);
@@ -217,24 +226,36 @@ static void rest_update(uint8_t sample_ok)
         return;
 
     n_used++;
-    if (out.fsr_lp < cfg.rest_fsr_max_v)
+    if (out.fsr_lp < cfg.rest_fsr_max_us)
         n_relaxed++;
 
-    Rms_Add(&rms_tremor, out.acc_bp);
-    ZC_Update(&zc_tremor, out.acc_bp);
+    for (uint8_t i = 0; i < 3U; i++)
+    {
+        Rms_Add(&rms_tremor[i], out.acc_axis_bp[i]);
+        ZC_Update(&zc_tremor[i], out.acc_axis_bp[i]);
+    }
 }
 
 static void rest_finalize(HandMetrics_t *m)
 {
     float t_s = (float)n_used * TS_S;
+    float rms[3];
+    uint8_t axis = 0;
+
+    for (uint8_t i = 0; i < 3U; i++)
+    {
+        rms[i] = Rms_Get(&rms_tremor[i]);
+        if (rms[i] > rms[axis])
+            axis = i;
+    }
 
     m->rest_done         = 1;
     m->rest_relaxed_frac = (n_used > 0U) ? ((float)n_relaxed / (float)n_used) : 0.0f;
-    m->tremor_rms_g      = Rms_Get(&rms_tremor);
+    m->tremor_rms_g      = sqrtf(rms[0] * rms[0] + rms[1] * rms[1] + rms[2] * rms[2]);
 
     /* f = attraversamenti / (2 T): ogni periodo contiene due attraversamenti */
-    if ((zc_tremor.crossings >= 4U) && (t_s > 0.0f))
-        m->tremor_freq_hz = (float)zc_tremor.crossings / (2.0f * t_s);
+    if ((zc_tremor[axis].crossings >= 4U) && (t_s > 0.0f))
+        m->tremor_freq_hz = (float)zc_tremor[axis].crossings / (2.0f * t_s);
     else
         m->tremor_freq_hz = 0.0f;   /* oscillazione sotto la banda morta: frequenza non definita */
 
@@ -260,13 +281,15 @@ static void pinch_update(void)
 static void pinch_finalize(HandMetrics_t *m)
 {
     const uint32_t N = DSP_PINCH_SAMPLES;
+    const uint32_t i_rel = DSP_PINCH_RELEASE_MS / NG_TS_MS;
+    const uint32_t i_ref = (DSP_PINCH_RELEASE_MS - DSP_PINCH_REF_MS) / NG_TS_MS;
     uint32_t ip = DSP_WARMUP_SAMPLES, t_on, t90, t10, h0, h1;
-    float p = 0.0f, l90, l10, l50, t90c, t10c;
+    float p = 0.0f, ref, l90, l10, l50, t90c, t10c;
     RmsAcc_t r;
 
     m->pinch_done   = 1;
     m->pinch_valid  = 0;
-    m->instab_rms_v = 0.0f;
+    m->instab_rms_us = 0.0f;
     m->instab_pct   = 0.0f;
     m->release_ms   = 0.0f;
 
@@ -279,12 +302,16 @@ static void pinch_finalize(HandMetrics_t *m)
             ip = i;
         }
     }
-    m->pinch_peak_v = p;
-    if (p < cfg.pinch_min_peak_v)
+    m->pinch_peak_us = p;
+    if (p < cfg.pinch_min_peak_us)
         return;                                 /* presa assente o troppo debole */
 
-    l90 = 0.9f * p;
-    l10 = 0.1f * p;
+    ref = mean(&buf_lp[i_ref], (uint16_t)(i_rel - i_ref));
+    if (ref < cfg.pinch_min_peak_us)
+        return;
+
+    l90 = 0.9f * ref;
+    l10 = 0.1f * ref;
     l50 = 0.5f * p;
 
     /* 2. Inizio della presa: ultimo attraversamento in salita del 50% prima del picco */
@@ -292,8 +319,11 @@ static void pinch_finalize(HandMetrics_t *m)
     while ((t_on > DSP_WARMUP_SAMPLES) && (buf_lp[t_on - 1U] >= l50))
         t_on--;
 
-    /* 3. Fine del rilascio: primo campione dopo il picco sotto il 10% */
-    t10 = ip;
+    if (buf_lp[i_rel] < 0.5f * ref)
+        return;
+
+    /* 3. Fine del rilascio: primo campione sotto il 10% */
+    t10 = i_rel;
     while ((t10 < N) && (buf_lp[t10] >= l10))
         t10++;
     if (t10 >= N)
@@ -301,7 +331,7 @@ static void pinch_finalize(HandMetrics_t *m)
 
     /* 4. Inizio del rilascio: ultimo campione >= 90% prima di t10 */
     t90 = t10;
-    while ((t90 > ip) && (buf_lp[t90] < l90))
+    while ((t90 > i_ref) && (buf_lp[t90] < l90))
         t90--;
 
     /* 5. Interpolazione lineare degli attraversamenti (risoluzione inferiore a Ts) */
@@ -318,8 +348,8 @@ static void pinch_finalize(HandMetrics_t *m)
     Rms_Reset(&r);
     for (uint32_t i = h0; i < h1; i++)
         Rms_Add(&r, buf_bp[i]);
-    m->instab_rms_v = Rms_Get(&r);
-    m->instab_pct   = 100.0f * m->instab_rms_v / p;
+    m->instab_rms_us = Rms_Get(&r);
+    m->instab_pct   = 100.0f * m->instab_rms_us / p;
 
     m->pinch_valid = (invalid_fraction() <= cfg.max_invalid_frac) ? 1U : 0U;
 }
@@ -328,36 +358,66 @@ static void pinch_finalize(HandMetrics_t *m)
 /* ===========================================================================
  * Prova 3: finger tapping
  * ========================================================================= */
-static void tap_update(uint8_t sample_ok)
+static void tap_update(void)
 {
-    float    v;
+    if (k < DSP_TAP_SAMPLES)
+    {
+        buf_lp[k]   = out.fsr_lp;
+        buf_gyro[k] = out.gyro_mag;
+    }
+}
+
+static void tap_detect(void)
+{
+    float    v, range, v_max, v_min;
+    float    gyro_cycle_max = 0.0f;
     uint32_t idx;
 
-    if (!sample_ok)
+    v_max = buf_lp[DSP_WARMUP_SAMPLES];
+    v_min = v_max;
+    for (uint32_t i = DSP_WARMUP_SAMPLES; i < DSP_TAP_SAMPLES; i++)
+    {
+        if (buf_lp[i] > v_max) v_max = buf_lp[i];
+        if (buf_lp[i] < v_min) v_min = buf_lp[i];
+    }
+
+    n_taps = 0;
+    range  = v_max - v_min;
+    if (range < cfg.tap_min_range_us)
         return;
 
-    /* Massimo della velocita' angolare nel ciclo corrente (tra due contatti) */
-    if (out.gyro_mag > gyro_cycle_max)
-        gyro_cycle_max = out.gyro_mag;
+    PeakDet_Init(&peak_det, v_min + cfg.tap_th_high_frac * range, v_min + cfg.tap_th_low_frac * range,
+                 (uint32_t)(cfg.tap_refractory_ms / TS_MS_F));
 
-    if (PeakDet_Update(&peak_det, out.fsr_lp, k, &v, &idx))
+    for (uint32_t i = DSP_WARMUP_SAMPLES; i < DSP_TAP_SAMPLES; i++)
     {
-        /* Fusione: il contatto sull'FSR e' accettato se il ciclo contiene un movimento
-         * rilevato dal giroscopio (esclude variazioni di pressione senza movimento) */
-        if (((cfg.tap_gyro_min_dps <= 0.0f) || (gyro_cycle_max >= cfg.tap_gyro_min_dps)) &&
-            (n_taps < DSP_MAX_TAPS))
+        /* Massimo della velocita' angolare nel ciclo corrente (tra due contatti) */
+        if (buf_gyro[i] > gyro_cycle_max)
+            gyro_cycle_max = buf_gyro[i];
+
+        if (PeakDet_Update(&peak_det, buf_lp[i], i, &v, &idx))
         {
-            tap_amp[n_taps] = v;
-            tap_vel[n_taps] = gyro_cycle_max;
-            tap_idx[n_taps] = idx;
-            n_taps++;
+            /* Fusione: il contatto sull'FSR e' accettato se il ciclo contiene un movimento
+             * rilevato dal giroscopio (esclude variazioni di pressione senza movimento) */
+            if (((cfg.tap_gyro_min_dps <= 0.0f) || (gyro_cycle_max >= cfg.tap_gyro_min_dps)) &&
+                (n_taps < DSP_MAX_TAPS))
+            {
+                tap_amp[n_taps] = v;
+                tap_vel[n_taps] = gyro_cycle_max;
+                tap_idx[n_taps] = idx;
+                n_taps++;
+            }
+            gyro_cycle_max = 0.0f;
         }
-        gyro_cycle_max = 0.0f;
     }
 }
 
 static void tap_finalize(HandMetrics_t *m)
 {
+    uint32_t t_end = DSP_TAP_SAMPLES - DSP_TAP_STOP_MS / NG_TS_MS;
+
+    tap_detect();
+
     m->tap_done    = 1;
     m->tap_count   = n_taps;
     m->tap_valid   = 0;
@@ -368,8 +428,9 @@ static void tap_finalize(HandMetrics_t *m)
     if (n_taps < 2U * DSP_SE_N)
         return;                                 /* colpi insufficienti per il Sequence Effect */
 
-    /* Frequenza media: (n - 1) intervalli tra il primo e l'ultimo colpo */
-    m->tap_freq_hz = (float)(n_taps - 1U) / ((float)(tap_idx[n_taps - 1U] - tap_idx[0]) * TS_S);
+    if (tap_idx[n_taps - 1U] > t_end)
+        t_end = tap_idx[n_taps - 1U];
+    m->tap_freq_hz = (float)(n_taps - 1U) / ((float)(t_end - tap_idx[0]) * TS_S);
     m->se_amp_pct  = sequence_effect(tap_amp, n_taps);
     m->se_vel_pct  = sequence_effect(tap_vel, n_taps);
 
@@ -421,6 +482,7 @@ static void hand_evaluate(HandMetrics_t *m)
     }
 
     /* Score della mano: media arrotondata dei sotto-punteggi disponibili */
+    m->score_valid = (n > 0U) ? 1U : 0U;
     m->score = (n > 0U) ? (uint8_t)(((float)sum / (float)n) + 0.5f) : 0U;
 }
 
@@ -459,8 +521,11 @@ uint8_t DSP_StartTest(NG_Hand_t hand, NG_Test_t test)
     {
         case TEST_REST:
             n_target = DSP_REST_SAMPLES;
-            Rms_Reset(&rms_tremor);
-            ZC_Reset(&zc_tremor, cfg.tremor_zc_deadband_g);
+            for (uint8_t i = 0; i < 3U; i++)
+            {
+                Rms_Reset(&rms_tremor[i]);
+                ZC_Reset(&zc_tremor[i], cfg.tremor_zc_deadband_g);
+            }
             n_used = 0;
             n_relaxed = 0;
             break;
@@ -472,10 +537,7 @@ uint8_t DSP_StartTest(NG_Hand_t hand, NG_Test_t test)
         case TEST_TAPPING:
         default:
             n_target = DSP_TAP_SAMPLES;
-            PeakDet_Init(&peak_det, cfg.tap_th_high_v, cfg.tap_th_low_v,
-                         (uint32_t)(cfg.tap_refractory_ms / TS_MS_F));
             n_taps = 0;
-            gyro_cycle_max = 0.0f;
             break;
     }
 
@@ -511,17 +573,12 @@ NG_DspState_t DSP_ProcessPacket(const SensorPacket_t *pkt)
         invalid++;
 
     /* I primi DSP_WARMUP_SAMPLES servono all'assestamento dei filtri */
-    if (k >= DSP_WARMUP_SAMPLES)
-    {
-        switch (cur_test)
-        {
-            case TEST_REST:    rest_update(sample_ok); break;
-            case TEST_TAPPING: tap_update(sample_ok);  break;
-            default:                                   break;
-        }
-    }
+    if ((cur_test == TEST_REST) && (k >= DSP_WARMUP_SAMPLES))
+        rest_update(sample_ok);
     if (cur_test == TEST_PINCH)
         pinch_update();
+    if (cur_test == TEST_TAPPING)
+        tap_update();
 
     k++;
 
@@ -552,8 +609,6 @@ void DSP_AbortTest(void)
 }
 
 NG_DspState_t DSP_GetState(void)        { return state; }
-NG_Test_t     DSP_GetCurrentTest(void)  { return cur_test; }
-NG_Hand_t     DSP_GetCurrentHand(void)  { return cur_hand; }
 
 const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand)
 {
@@ -590,8 +645,10 @@ void DSP_BuildReport(DiagnosticReport_t *rep)
     }
     if (R->pinch_valid && L->pinch_valid)
     {
-        rep->ai_instab_pct  = asym_index(R->instab_pct, L->instab_pct);
-        rep->ai_release_pct = asym_index(R->release_ms, L->release_ms);
+        if ((R->instab_pct >= cfg.instab_alert_pct) || (L->instab_pct >= cfg.instab_alert_pct))
+            rep->ai_instab_pct  = asym_index(R->instab_pct, L->instab_pct);
+        if ((R->release_ms >= cfg.release_alert_ms) || (L->release_ms >= cfg.release_alert_ms))
+            rep->ai_release_pct = asym_index(R->release_ms, L->release_ms);
     }
     if (R->tap_valid && L->tap_valid)
     {
@@ -613,13 +670,6 @@ void DSP_BuildReport(DiagnosticReport_t *rep)
         rep->alert_flags |= ALERT_ASYMMETRY;
 
     rep->score_global = (R->score > L->score) ? R->score : L->score;
-
-    if (R->score > L->score)
-        rep->more_affected = HAND_RIGHT;
-    else if (L->score > R->score)
-        rep->more_affected = HAND_LEFT;
-    else
-        rep->more_affected = -1;
 }
 
 
@@ -635,7 +685,7 @@ int DSP_FormatCsvHeader(char *buf, size_t len)
 
 int DSP_FormatCsvLine(char *buf, size_t len, const SensorPacket_t *pkt)
 {
-    return snprintf(buf, len, "%lu,%lu,%u,%u,%.4f,%.4f,%.5f,%.4f,%.5f,%.2f,%u\r\n",
+    return snprintf(buf, len, "%lu,%lu,%u,%u,%.4f,%.2f,%.3f,%.4f,%.5f,%.2f,%u\r\n",
                     (unsigned long)pkt->sample_index, (unsigned long)pkt->timestamp_ms,
                     (unsigned)cur_test, (unsigned)cur_hand,
                     out.fsr_v, out.fsr_lp, out.fsr_bp,

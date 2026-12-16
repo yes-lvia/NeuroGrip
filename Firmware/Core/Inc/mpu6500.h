@@ -39,12 +39,6 @@
 /* Numero di errori consecutivi oltre il quale si dichiara FAULT_IMU_I2C e si tenta il recupero */
 #define MPU6500_MAX_CONSEC_ERR  3U
 
-/* Pin del bus I2C1 (devono coincidere con la configurazione CubeMX), usati dal recupero del bus */
-#define I2C1_SCL_PORT           GPIOB
-#define I2C1_SCL_PIN            GPIO_PIN_8
-#define I2C1_SDA_PORT           GPIOB
-#define I2C1_SDA_PIN            GPIO_PIN_9
-
 typedef struct
 {
     float accel_g[3];       /* [g]      */
@@ -64,11 +58,7 @@ uint8_t MPU6500_GetConsecErrors(void);
 /* Ultimo valore letto di WHO_AM_I (utile per il debug). */
 uint8_t MPU6500_GetWhoAmI(void);
 
-/* Recupero completo: sblocco del bus + reinizializzazione della periferica I2C + riconfigurazione IMU. */
+/* Reinizializzazione della periferica I2C + riconfigurazione IMU. */
 int8_t  MPU6500_Recover(void);
-
-/* Sblocco del bus I2C (9 impulsi di clock + condizione di STOP) e reinizializzazione della periferica.
- * Il bus e' condiviso con l'OLED, quindi la funzione e' usata anche per FAULT_OLED_I2C. */
-HAL_StatusTypeDef I2C_BusRecovery(I2C_HandleTypeDef *hi2c);
 
 #endif /* INC_MPU6500_H_ */

@@ -33,16 +33,13 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_tim_ex.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h \
- ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.h \
- ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo_errno.h \
- ../Core/Inc/stm32g4xx_nucleo_conf.h ../Core/Inc/adc.h ../Core/Inc/main.h \
- ../Core/Inc/dma.h ../Core/Inc/i2c.h ../Core/Inc/tim.h \
- ../Core/Inc/usart.h ../Core/Inc/gpio.h ../Core/Inc/neurogrip_types.h \
- ../Core/Inc/acq_sync.h ../Core/Inc/neurogrip_types.h ../Core/Inc/adc.h \
- ../Core/Inc/tim.h ../Core/Inc/i2c.h ../Core/Inc/mpu6500.h \
- ../Core/Inc/neurogrip_dsp.h ../Core/Inc/oled_ui.h \
- ../Core/Inc/neurogrip_dsp.h ../Core/Inc/test_fsm.h \
- ../Core/Inc/visit_log.h
+ ../Core/Inc/adc.h ../Core/Inc/main.h ../Core/Inc/dma.h ../Core/Inc/i2c.h \
+ ../Core/Inc/tim.h ../Core/Inc/usart.h ../Core/Inc/gpio.h \
+ ../Core/Inc/neurogrip_types.h ../Core/Inc/acq_sync.h \
+ ../Core/Inc/neurogrip_types.h ../Core/Inc/adc.h ../Core/Inc/tim.h \
+ ../Core/Inc/i2c.h ../Core/Inc/mpu6500.h ../Core/Inc/neurogrip_dsp.h \
+ ../Core/Inc/oled_ui.h ../Core/Inc/neurogrip_dsp.h ../Core/Inc/test_fsm.h \
+ ../Core/Inc/visit_log.h ../Core/Inc/ds1307.h
 ../Core/Inc/main.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal.h:
 ../Core/Inc/stm32g4xx_hal_conf.h:
@@ -78,9 +75,6 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_tim_ex.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h:
-../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.h:
-../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo_errno.h:
-../Core/Inc/stm32g4xx_nucleo_conf.h:
 ../Core/Inc/adc.h:
 ../Core/Inc/main.h:
 ../Core/Inc/dma.h:
@@ -100,3 +94,4 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
 ../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/test_fsm.h:
 ../Core/Inc/visit_log.h:
+../Core/Inc/ds1307.h:

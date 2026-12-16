@@ -43,10 +43,10 @@
 
 /* Prova 2: finestra di presa guidata dal display */
 #define PINCH_SQUEEZE_START_MS  2000U           /* "STRINGI"                             */
-#define PINCH_RELEASE_MS        7000U           /* "RILASCIA"                            */
+#define PINCH_RELEASE_MS        DSP_PINCH_RELEASE_MS /* "RILASCIA"                            */
 
 /* Prova 3: durata delle indicazioni "VIA!" e "STOP" */
-#define TAP_CUE_WINDOW_MS       600U
+#define TAP_CUE_WINDOW_MS       DSP_TAP_STOP_MS
 
 /* Guasti che interrompono una prova (l'OLED non e' necessario alla misura) */
 #define FSM_ABORT_FAULTS        (FAULT_MASK_FSR | FAULT_IMU_I2C | FAULT_IMU_ID | FAULT_ADC)

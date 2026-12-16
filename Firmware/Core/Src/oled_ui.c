@@ -79,7 +79,6 @@ static uint8_t  fb[SSD1306_PAGES][SSD1306_WIDTH];  /* framebuffer: fb[pagina][co
 static uint8_t  enabled   = 0;
 static uint8_t  busy      = 0;
 static uint8_t  next_page = 0;
-static uint32_t err_count = 0;
 
 /* Sequenza di inizializzazione (application note SSD1306, Fig. 2; DAh = 12h per 128x64) */
 static const uint8_t init_cmds[] =
@@ -98,8 +97,7 @@ static const uint8_t init_cmds[] =
     0xD9, 0xF1,     /* pre-charge con charge pump interna                    */
     0xDB, 0x20,     /* VCOMH deselect ~0.77 VCC (valore di reset)            */
     0xA4,           /* uscita da RAM (non "entire display ON")               */
-    0xA6,           /* display normale (non invertito)                       */
-    0xAF            /* display ON                                            */
+    0xA6            /* display normale (non invertito)                       */
 };
 
 
@@ -150,7 +148,6 @@ HAL_StatusTypeDef OLED_Init(I2C_HandleTypeDef *hi2c)
     if (write_bytes(SSD1306_CTRL_CMD, init_cmds, sizeof(init_cmds)) != HAL_OK)
     {
         enabled = 0;
-        err_count++;
         return HAL_ERROR;
     }
 
@@ -166,7 +163,6 @@ HAL_StatusTypeDef OLED_Init(I2C_HandleTypeDef *hi2c)
     if (write_bytes(SSD1306_CTRL_CMD, &display_on, 1) != HAL_OK)
     {
         enabled = 0;
-        err_count++;
         return HAL_ERROR;
     }
     return HAL_OK;
@@ -180,7 +176,6 @@ HAL_StatusTypeDef OLED_FlushBlocking(void)
     {
         if (send_page(p) != HAL_OK)
         {
-            err_count++;
             return HAL_ERROR;
         }
     }
@@ -210,7 +205,6 @@ uint8_t OLED_Task(void)
 
     if (send_page(next_page) != HAL_OK)
     {
-        err_count++;
         busy = 0;           /* frame abbandonato: sara' ritrasmesso al prossimo aggiornamento */
         return 1;
     }
@@ -222,8 +216,6 @@ uint8_t OLED_Task(void)
 }
 
 uint8_t  OLED_IsBusy(void)        { return busy; }
-uint32_t OLED_GetErrorCount(void) { return err_count; }
-const uint8_t *OLED_GetFramebuffer(void) { return &fb[0][0]; }
 
 
 /* ===========================================================================
@@ -385,7 +377,7 @@ void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint8_t seconds_left)
 }
 
 void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total_ms,
-             const char *cue, float fsr_v, uint16_t faults)
+             const char *cue, float fsr_us, uint16_t faults)
 {
     char buf[22];
     uint32_t left_s = (total_ms > elapsed_ms) ? ((total_ms - elapsed_ms + 999U) / 1000U) : 0U;
@@ -412,9 +404,9 @@ void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total
     }
 
     /* Stato sensori */
-    if (fsr_v < 0.0f)
-        fsr_v = 0.0f;               /* rumore attorno a 0 V dopo il filtraggio */
-    snprintf(buf, sizeof(buf), "FSR %.2fV %s IMU %s", (double)fsr_v,
+    if (fsr_us < 0.0f)
+        fsr_us = 0.0f;              /* rumore attorno a 0 dopo il filtraggio */
+    snprintf(buf, sizeof(buf), "FSR %.0fuS %s IMU %s", (double)fsr_us,
              (faults & FAULT_MASK_FSR) ? "!!" : "ok",
              (faults & (FAULT_IMU_I2C | FAULT_IMU_ID)) ? "!!" : "ok");
     line(7, buf);
@@ -436,7 +428,7 @@ void UI_Result(NG_Hand_t hand, NG_Test_t test, const HandMetrics_t *m, uint8_t v
             snprintf(buf, sizeof(buf), "Riposo %.0f%%", (double)(100.0f * m->rest_relaxed_frac)); line(4, buf);
             break;
         case TEST_PINCH:
-            snprintf(buf, sizeof(buf), "Picco %.2f V", (double)m->pinch_peak_v);         line(2, buf);
+            snprintf(buf, sizeof(buf), "Picco %.0f uS", (double)m->pinch_peak_us);       line(2, buf);
             snprintf(buf, sizeof(buf), "Instab. %.2f %%", (double)m->instab_pct);        line(3, buf);
             snprintf(buf, sizeof(buf), "Rilascio %.0f ms", (double)m->release_ms);       line(4, buf);
             break;
@@ -495,6 +487,14 @@ static void fmt_val(char *dst, size_t n, uint8_t valid, float v, uint8_t decimal
         snprintf(dst, n, "%6.*f", (int)decimals, (double)v);
 }
 
+static void fmt_score(char *dst, size_t n, uint8_t valid, uint8_t score)
+{
+    if (!valid)
+        snprintf(dst, n, "--");
+    else
+        snprintf(dst, n, " %u", (unsigned)(score % 10U));
+}
+
 static void row3(uint8_t row, const char *label, uint8_t vr, float r, uint8_t vl, float l, uint8_t dec)
 {
     char a[8], b[8], buf[24];
@@ -508,7 +508,7 @@ void UI_Report(uint8_t page, const DiagnosticReport_t *rep)
 {
     const HandMetrics_t *R = &rep->hand[HAND_RIGHT];
     const HandMetrics_t *L = &rep->hand[HAND_LEFT];
-    char buf[32];
+    char buf[32], dx[4], sx[4], gl[4];
 
     OLED_Clear();
 
@@ -549,12 +549,15 @@ void UI_Report(uint8_t page, const DiagnosticReport_t *rep)
     if (rep->alert_flags & ALERT_INCOMPLETE)       strcat(buf, " INC");
     line(5, buf);
 
-    snprintf(buf, sizeof(buf), "Score DX %u SX %u G %u", R->score, L->score, rep->score_global);
+    fmt_score(dx, sizeof(dx), R->score_valid, R->score);
+    fmt_score(sx, sizeof(sx), L->score_valid, L->score);
+    fmt_score(gl, sizeof(gl), R->score_valid || L->score_valid, rep->score_global);
+    snprintf(buf, sizeof(buf), "Score DX%s SX%s G%s", dx, sx, gl);
     line(6, buf);
     line(7, "Indicativo, non UPDRS");
 }
 
-void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint32_t dropped, uint8_t rtc_ok)
+void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint8_t rtc_ok)
 {
     char buf[32];
 
@@ -567,7 +570,5 @@ void UI_VisitInfo(const char *visit_id, const char *start, uint32_t missed, uint
     line(4, rtc_ok ? "Orologio RTC: ok" : "Orologio RTC: NO");
     snprintf(buf, sizeof(buf), "Campioni persi %lu", (unsigned long)missed);
     line(5, buf);
-    snprintf(buf, sizeof(buf), "Pacchetti scart. %lu", (unsigned long)dropped);
-    line(6, buf);
     line(7, "Dati completi: su PC");
 }

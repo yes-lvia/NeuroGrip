@@ -46,7 +46,7 @@ extern const BiquadCoeffs_t BQ_ACC_BP_4_6HZ;    /* passa-banda  4-6 Hz (-3 dB)  
 extern const BiquadCoeffs_t BQ_GYRO_LP_10HZ;    /* passa-basso  fc = 10 Hz            */
 
 /* Inizializza il filtro con lo stato di regime corrispondente a un ingresso costante x0:
- * evita il transitorio iniziale (es. gradino di 1 g sul modulo dell'accelerazione). */
+ * evita il transitorio iniziale (es. gradino di 1 g sull'accelerazione). */
 void  Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c, float x0);
 
 /* Elabora un campione e aggiorna la linea di ritardo. */

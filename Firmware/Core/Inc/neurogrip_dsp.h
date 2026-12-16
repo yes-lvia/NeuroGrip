@@ -32,8 +32,11 @@
 #define DSP_PINCH_SAMPLES       (10U * NG_FS_HZ)    /* prova 2: 10 s = 2000 campioni */
 #define DSP_TAP_SAMPLES         (15U * NG_FS_HZ)    /* prova 3: 15 s = 3000 campioni */
 #define DSP_WARMUP_SAMPLES      (NG_FS_HZ / 2U)     /* 0.5 s iniziali esclusi dal calcolo (assestamento filtri) */
-#define DSP_MAX_TAPS            100U                /* 15 s a 6.7 colpi/s                */
+#define DSP_MAX_TAPS            125U                /* 15 s a 8.3 colpi/s                */
 #define DSP_SE_N                3U                  /* colpi mediati per il Sequence Effect */
+#define DSP_PINCH_RELEASE_MS    7000U
+#define DSP_PINCH_REF_MS        1000U
+#define DSP_TAP_STOP_MS         600U
 
 /* ---------------------------------------------------------------------------
  * Enum
@@ -69,7 +72,7 @@ typedef enum
 typedef struct
 {
     /* Prova 1 */
-    float rest_fsr_max_v;           /* FSR filtrato sotto questa tensione = mano rilassata          */
+    float rest_fsr_max_us;          /* FSR filtrato sotto questa conduttanza = mano rilassata       */
     float rest_min_relaxed_frac;    /* frazione minima di campioni rilassati per validare la prova  */
     float tremor_zc_deadband_g;     /* banda morta degli attraversamenti dello zero                 */
     float tremor_rms_alert_g;       /* RMS 4-6 Hz oltre cui si segnala tremore                      */
@@ -77,15 +80,16 @@ typedef struct
     float tremor_f_max_hz;
 
     /* Prova 2 */
-    float pinch_min_peak_v;         /* picco minimo per considerare valida la presa                 */
+    float pinch_min_peak_us;        /* picco minimo per considerare valida la presa                 */
     float pinch_hold_skip_s;        /* secondi esclusi dopo l'inizio della presa (transitorio)      */
     float pinch_min_hold_s;         /* durata minima della fase di mantenimento                     */
     float release_alert_ms;
     float instab_alert_pct;         /* RMS 4-8 Hz in % del picco                                    */
 
     /* Prova 3 */
-    float tap_th_high_v;            /* soglia alta di contatto FSR                                  */
-    float tap_th_low_v;             /* soglia bassa (isteresi)                                      */
+    float tap_min_range_us;
+    float tap_th_high_frac;         /* soglia alta di contatto FSR                                  */
+    float tap_th_low_frac;          /* soglia bassa (isteresi)                                      */
     float tap_refractory_ms;        /* tempo minimo tra due colpi                                   */
     float tap_gyro_min_dps;         /* picco minimo del giroscopio nel ciclo (fusione), 0 = disattivato */
     float tap_decrement_alert_pct;
@@ -118,10 +122,10 @@ typedef struct
 
     /* Prova 2: pinza isometrica e rilascio */
     uint8_t  pinch_done, pinch_valid;
-    float    pinch_peak_v;          /* picco della forza filtrata [V]                   */
-    float    instab_rms_v;          /* biomarcatore 2: RMS FSR 4-8 Hz nel mantenimento [V] */
-    float    instab_pct;            /* instab_rms_v / pinch_peak_v * 100 [%]            */
-    float    release_ms;            /* biomarcatore 3: tempo 90% -> 10% del picco [ms]  */
+    float    pinch_peak_us;         /* picco della forza filtrata [uS]                  */
+    float    instab_rms_us;         /* biomarcatore 2: RMS FSR 4-8 Hz nel mantenimento [uS] */
+    float    instab_pct;            /* instab_rms_us / pinch_peak_us * 100 [%]          */
+    float    release_ms;            /* biomarcatore 3: tempo 90% -> 10% [ms]            */
 
     /* Prova 3: finger tapping */
     uint8_t  tap_done, tap_valid;
@@ -135,6 +139,7 @@ typedef struct
 
     uint16_t alert_flags;           /* NG_Alert_t riferiti a questa mano */
     uint8_t  score;                 /* score orientativo 0-4             */
+    uint8_t  score_valid;
 } HandMetrics_t;
 
 /* ---------------------------------------------------------------------------
@@ -156,7 +161,6 @@ typedef struct
 
     uint16_t alert_flags;           /* OR degli alert delle due mani + ALERT_ASYMMETRY */
     uint8_t  score_global;          /* massimo tra gli score delle due mani            */
-    int8_t   more_affected;         /* HAND_RIGHT, HAND_LEFT, -1 = nessuna differenza  */
 } DiagnosticReport_t;
 
 /* ---------------------------------------------------------------------------
@@ -165,9 +169,10 @@ typedef struct
 typedef struct
 {
     float fsr_v;            /* ingresso FSR [V]                     */
-    float fsr_lp;           /* FSR LP 15 Hz [V]                     */
-    float fsr_bp;           /* FSR BP 4-8 Hz [V]                    */
+    float fsr_lp;           /* FSR LP 15 Hz [uS]                    */
+    float fsr_bp;           /* FSR BP 4-8 Hz [uS]                   */
     float acc_mag;          /* modulo accelerazione [g]             */
+    float acc_axis_bp[3];
     float acc_bp;           /* modulo accelerazione BP 4-6 Hz [g]   */
     float gyro_lp[3];       /* giroscopio LP 10 Hz [deg/s]          */
     float gyro_mag;         /* modulo del giroscopio filtrato [deg/s] */
@@ -183,8 +188,6 @@ uint8_t              DSP_StartTest(NG_Hand_t hand, NG_Test_t test);
 void                 DSP_AbortTest(void);       /* Fase 4: annulla la prova in corso senza calcolare metriche */
 NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);
 NG_DspState_t        DSP_GetState(void);
-NG_Test_t            DSP_GetCurrentTest(void);
-NG_Hand_t            DSP_GetCurrentHand(void);
 const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand);
 const DSP_Outputs_t *DSP_GetOutputs(void);
 void                 DSP_BuildReport(DiagnosticReport_t *rep);

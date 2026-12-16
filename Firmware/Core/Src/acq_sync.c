@@ -2,10 +2,9 @@
  * acq_sync.c
  *
  *  NeuroGrip - Fase 2
- *  Acquisizione sincrona a 200 Hz, fault handling e ring buffer dei pacchetti.
+ *  Acquisizione sincrona a 200 Hz e fault handling.
  */
 
-#include <string.h>
 #include "acq_sync.h"
 #include "mpu6500.h"
 
@@ -51,14 +50,6 @@ static uint16_t oled_div        = 0;
 static uint8_t  oled_err        = 0;
 static uint8_t  oled_reinit_req = 0;
 
-static AcqSync_Stats_t stats = {0};
-
-/* Ring buffer */
-static SensorPacket_t ring[ACQ_RING_SIZE];
-static uint16_t ring_head  = 0;
-static uint16_t ring_tail  = 0;
-static uint16_t ring_count = 0;
-
 
 /* ===========================================================================
  * Conversioni FSR
@@ -89,26 +80,12 @@ float FSR_VoltageToConductance(float voltage)
  * Funzioni interne
  * ========================================================================= */
 
-static void ring_push(const SensorPacket_t *pkt)
-{
-    if (ring_count >= ACQ_RING_SIZE)
-    {
-        stats.dropped_packets++;
-        active_faults |= FAULT_RING_FULL;
-        return;                         /* si scarta il pacchetto piu' recente */
-    }
-    ring[ring_head] = *pkt;
-    ring_head = (uint16_t)((ring_head + 1U) % ACQ_RING_SIZE);
-    ring_count++;
-}
-
 static void adc_restart(void)
 {
     /* Stessa strategia vista a lezione per l'overrun: arresto e riavvio di ADC + DMA.
      * TIM6 continua a generare il TRGO, quindi la base dei tempi non cambia. */
     HAL_ADC_Stop_DMA(adc_handle);
     HAL_ADC_Start_DMA(adc_handle, (uint32_t *)adc_dma_buf, ADC_DMA_LEN);
-    stats.adc_restarts++;
 }
 
 static void fsr_check_faults(uint16_t raw)
@@ -143,6 +120,8 @@ static void fsr_check_faults(uint16_t raw)
 
     if (fsr_ok_cnt >= FSR_CLEAR_SAMPLES)
         active_faults &= (uint16_t)~(FAULT_FSR_OPEN | FAULT_FSR_SHORT);
+    if (fsr_low_cnt >= FSR_CLEAR_SAMPLES)
+        active_faults &= (uint16_t)~FAULT_FSR_SHORT;
 }
 
 static void apply_imu_init_result(int8_t res)
@@ -173,7 +152,6 @@ static void imu_try_recovery(void)
         return;
 
     last_recovery_ms = now;
-    stats.i2c_recoveries++;
     apply_imu_init_result(MPU6500_Recover());
 }
 
@@ -236,7 +214,7 @@ static void oled_check(void)
     {
         active_faults |= FAULT_OLED_I2C;
 
-        /* HAL_BUSY = linea bloccata: si sblocca il bus (condiviso con l'IMU).
+        /* HAL_BUSY = linea bloccata: si reinizializza la periferica (condivisa con l'IMU).
          * HAL_ERROR = NACK (display scollegato): la periferica I2C funziona, basta il flag. */
         if (st == HAL_BUSY)
             imu_try_recovery();
@@ -300,12 +278,14 @@ HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim,
 }
 
 
-uint8_t AcqSync_Process(void)
+uint8_t AcqSync_Process(SensorPacket_t *pkt)
 {
-    SensorPacket_t pkt;
     uint16_t raw;
     uint32_t t_ms, idx, missed;
     uint16_t sample_flags = FAULT_NONE;
+
+    if (pkt == NULL)
+        return 0;
 
     /* Errore segnalato dalla HAL (overrun o errore DMA): riavvio della catena */
     if (adc_error)
@@ -335,41 +315,28 @@ uint8_t AcqSync_Process(void)
 
     if (missed != missed_seen)
     {
-        stats.missed_samples += (missed - missed_seen);
         missed_seen = missed;
         sample_flags |= FAULT_DEADLINE;
     }
 
     /* --- FSR --- */
-    pkt.sample_index = idx;
-    pkt.timestamp_ms = t_ms;
-    pkt.fsr_raw      = raw;
-    pkt.fsr_voltage  = FSR_RawToVoltage(raw);
+    pkt->sample_index = idx;
+    pkt->timestamp_ms = t_ms;
+    pkt->fsr_raw      = raw;
+    pkt->fsr_voltage  = FSR_RawToVoltage(raw);
+    pkt->fsr_conductance = FSR_VoltageToConductance(pkt->fsr_voltage);
     fsr_check_faults(raw);
+    if (raw > FSR_ADC_MAX_VALID)
+        sample_flags |= FAULT_FSR_SHORT;
 
     /* --- IMU (lettura I2C bloccante con timeout di 2 ms, eseguita nel main e non nella ISR) --- */
-    imu_acquire(&pkt, &sample_flags);
+    imu_acquire(pkt, &sample_flags);
 
     /* --- OLED (controllo periodico di presenza) --- */
     oled_check();
 
-    pkt.fault_flags = (uint16_t)(active_faults | sample_flags);
-    ring_push(&pkt);
+    pkt->fault_flags = (uint16_t)(active_faults | sample_flags);
 
-    return 1;
-}
-
-
-uint8_t AcqSync_GetPacket(SensorPacket_t *pkt)
-{
-    if ((pkt == NULL) || (ring_count == 0U))
-        return 0;
-
-    *pkt = ring[ring_tail];
-    ring_tail = (uint16_t)((ring_tail + 1U) % ACQ_RING_SIZE);
-    ring_count--;
-
-    active_faults &= (uint16_t)~FAULT_RING_FULL;
     return 1;
 }
 
@@ -387,12 +354,6 @@ void AcqSync_SetFsrContactExpected(uint8_t enable)
 }
 
 
-uint8_t AcqSync_GetFsrContactExpected(void)
-{
-    return fsr_contact_expected;
-}
-
-
 uint8_t AcqSync_OledNeedsReinit(void)
 {
     uint8_t req = oled_reinit_req;
@@ -401,12 +362,10 @@ uint8_t AcqSync_OledNeedsReinit(void)
 }
 
 
-void AcqSync_GetStats(AcqSync_Stats_t *s)
+uint32_t AcqSync_GetMissedSamples(void)
 {
-    if (s != NULL)
-        memcpy(s, &stats, sizeof(AcqSync_Stats_t));
+    return missed_seen;
 }
-
 
 /* ===========================================================================
  * Callback (contesto di interrupt): solo copie e flag, nessuna chiamata bloccante
