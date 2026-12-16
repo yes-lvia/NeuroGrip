@@ -1,4 +1,7 @@
 **/Debug/
 **/Release/
 .metadata/
-*.launch
+*.launch
+.DS_Store
+Debug/
+Release/

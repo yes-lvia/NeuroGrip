@@ -14,6 +14,7 @@
 #include "acq_sync.h"
 #include "oled_ui.h"
 #include "visit_log.h"
+#include "button.h"
 
 /* ===========================================================================
  * Sequenza del protocollo
@@ -41,6 +42,7 @@ static uint32_t    ticks;          /* campioni trascorsi nello stato corrente */
 static uint8_t     step;           /* indice in steps[]                       */
 static uint8_t     attempts;       /* tentativi della prova corrente          */
 static uint8_t     redraw;         /* 1 = schermata da ridisegnare            */
+static uint8_t     full_draw;
 static uint8_t     report_page;
 static uint8_t     last_valid;
 static uint16_t    fault_snapshot;
@@ -48,7 +50,7 @@ static const char *cue;            /* indicazione mostrata durante la prova   */
 static DiagnosticReport_t report;
 
 /* Pulsante */
-static uint8_t  btn_read_last = 0, btn_stable = 0, btn_cnt = 0, btn_long_sent = 0;
+static buttonDef button;
 static uint32_t btn_press_ticks = 0;
 
 
@@ -56,44 +58,22 @@ static uint32_t btn_press_ticks = 0;
  * Funzioni di supporto
  * ========================================================================= */
 
-/* Antirimbalzo a campionamento (5 ms) e classificazione breve/lunga.
- * L'evento breve e' generato al rilascio; quello lungo appena si supera la soglia. */
-static BtnEvent_t button_poll(void)
+/* L'evento breve e' generato al rilascio; quello lungo appena si supera la soglia. */
+static BtnEvent_t button_event(void)
 {
-    uint8_t now = (HAL_GPIO_ReadPin(FSM_BUTTON_PORT, FSM_BUTTON_PIN) == GPIO_PIN_SET) ? 1U : 0U;
     BtnEvent_t ev = BTN_NONE;
 
-    if (now == btn_read_last)
+    if (read_button(&button) == GPIO_PIN_SET)
     {
-        if (btn_cnt < BTN_STABLE_TICKS)
-            btn_cnt++;
+        btn_press_ticks++;
+        if (btn_press_ticks == BTN_LONG_TICKS)
+            ev = BTN_LONG;
     }
     else
     {
-        btn_cnt = 0;
-        btn_read_last = now;
-    }
-
-    if ((btn_cnt == BTN_STABLE_TICKS) && (now != btn_stable))
-    {
-        btn_stable = now;
-        if (!btn_stable)                            /* rilascio */
-        {
-            if (!btn_long_sent && (btn_press_ticks > 0U))
-                ev = BTN_SHORT;
-            btn_press_ticks = 0;
-            btn_long_sent = 0;
-        }
-    }
-
-    if (btn_stable)
-    {
-        btn_press_ticks++;
-        if ((btn_press_ticks >= BTN_LONG_TICKS) && !btn_long_sent)
-        {
-            btn_long_sent = 1;
-            ev = BTN_LONG;
-        }
+        if ((btn_press_ticks > 0U) && (btn_press_ticks < BTN_LONG_TICKS))
+            ev = BTN_SHORT;
+        btn_press_ticks = 0;
     }
     return ev;
 }
@@ -103,6 +83,7 @@ static void enter(FSM_State_t s)
     state  = s;
     ticks  = 0;
     redraw = 1;
+    full_draw = 1;
 }
 
 static uint32_t test_ticks(NG_Test_t t)
@@ -164,7 +145,7 @@ static void print_report(const DiagnosticReport_t *r)
 static void reset_visit(void)
 {
     DSP_AbortTest();
-    DSP_Init(NULL);
+    DSP_Init();
     AcqSync_SetFsrContactExpected(0);
     step = 0;
     attempts = 0;
@@ -193,7 +174,7 @@ static void draw(void)
         case FSM_READY:       UI_Ready(h, t, (uint8_t)(3U - (ticks * NG_TS_MS) / 1000U)); break;
         case FSM_RUN:
             UI_Live(h, t, ticks * NG_TS_MS, test_ticks(t) * NG_TS_MS, cue,
-                    DSP_GetOutputs()->fsr_lp, AcqSync_GetActiveFaults());
+                    DSP_GetOutputs()->fsr_lp, AcqSync_GetActiveFaults(), full_draw);
             break;
         case FSM_RESULT:
             UI_Result(h, t, DSP_GetHandMetrics(h), last_valid, (uint8_t)(attempts < MAX_ATTEMPTS));
@@ -321,7 +302,8 @@ static void run_tick(NG_Hand_t h, NG_Test_t t)
 
 void FSM_Init(void)
 {
-    DSP_Init(NULL);
+    button_init(&button, FSM_BUTTON_PORT, FSM_BUTTON_PIN, GPIO_PIN_RESET);
+    DSP_Init();
     step = 0;
     attempts = 0;
     report_page = 0;
@@ -337,11 +319,12 @@ FSM_State_t FSM_GetState(void)
 void FSM_RequestRedraw(void)
 {
     redraw = 1;
+    full_draw = 1;
 }
 
 void FSM_Update(uint8_t may_draw)
 {
-    BtnEvent_t ev = button_poll();
+    BtnEvent_t ev = button_event();
     NG_Hand_t  h  = steps[step < N_STEPS ? step : 0].hand;
     NG_Test_t  t  = steps[step < N_STEPS ? step : 0].test;
 
@@ -432,6 +415,7 @@ void FSM_Update(uint8_t may_draw)
         draw();
         OLED_StartFrame();
         redraw = 0;
+        full_draw = 0;
     }
 
     ticks++;

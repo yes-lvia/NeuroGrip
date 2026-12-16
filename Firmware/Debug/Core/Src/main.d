@@ -37,8 +37,9 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
  ../Core/Inc/tim.h ../Core/Inc/usart.h ../Core/Inc/gpio.h \
  ../Core/Inc/neurogrip_types.h ../Core/Inc/acq_sync.h \
  ../Core/Inc/neurogrip_types.h ../Core/Inc/adc.h ../Core/Inc/tim.h \
- ../Core/Inc/i2c.h ../Core/Inc/mpu6500.h ../Core/Inc/neurogrip_dsp.h \
- ../Core/Inc/oled_ui.h ../Core/Inc/neurogrip_dsp.h ../Core/Inc/test_fsm.h \
+ ../Core/Inc/i2c.h ../Core/Inc/ssd1306.h ../Core/Inc/ssd1306_conf.h \
+ ../Core/Inc/mpu6500.h ../Core/Inc/neurogrip_dsp.h ../Core/Inc/oled_ui.h \
+ ../Core/Inc/neurogrip_dsp.h ../Core/Inc/test_fsm.h \
  ../Core/Inc/visit_log.h ../Core/Inc/ds1307.h
 ../Core/Inc/main.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal.h:
@@ -88,6 +89,8 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
 ../Core/Inc/adc.h:
 ../Core/Inc/tim.h:
 ../Core/Inc/i2c.h:
+../Core/Inc/ssd1306.h:
+../Core/Inc/ssd1306_conf.h:
 ../Core/Inc/mpu6500.h:
 ../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/oled_ui.h:

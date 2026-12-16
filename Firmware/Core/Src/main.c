@@ -45,12 +45,12 @@
 #define HEARTBEAT_OK_SAMPLES    100U
 #define HEARTBEAT_FAULT_SAMPLES 20U
 
-/* Streaming CSV: richiede la configurazione della USART2 a 921600 baud, la trasmissione
+/* Streaming CSV: richiede la configurazione della USART2 a 115200 baud, la trasmissione
 mediante DMA e l'abilitazione degli interrupt USART2 nel file .ioc.
 La funzionalità è attiva, poiché la registrazione dei dati relativi
 alla visita viene gestita direttamente dal PC. */
 #define CSV_ENABLE              1U
-#define CSV_DECIMATION          1U
+#define CSV_DECIMATION          2U
 #define CSV_BUF_LEN             128U
 #define UART_WAIT_MS            10U
 
@@ -67,6 +67,7 @@ alla visita viene gestita direttamente dal PC. */
 /* USER CODE BEGIN PV */
 static uint16_t last_faults = FAULT_NONE;
 static char     csv_buf[CSV_BUF_LEN];
+static volatile uint8_t transmitting = 0;
 static const DS1307_DateTimeTypeDef rtc_time =
 {
     .seconds = 0, .minutes = 0, .hours = 12, .day = 5, .date = 17, .month = 12, .year = 26
@@ -77,7 +78,7 @@ static const DS1307_DateTimeTypeDef rtc_time =
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 static void Status_Task(void);
-static void Csv_Send(const SensorPacket_t *pkt);
+static void Csv_Send(int n);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -129,7 +130,7 @@ int main(void)
   printf("\r\nNeuroGrip - Fase 4\r\n");
 
   /* OLED: inizializzazione e pulizia della RAM del display prima di avviare il campionamento */
-  if (OLED_Init(&hi2c1) != HAL_OK)
+  if (OLED_Init() != HAL_OK)
       printf("OLED non rilevato\r\n");
 
   /* RTC DS1307 su I2C3 (prima dell'avvio del campionamento) */
@@ -167,21 +168,17 @@ int main(void)
           if (CSV_ENABLE)
           {
               if ((st == DSP_RUNNING) && (dsp_prev != DSP_RUNNING))
-              {
-                  DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN);
-                  printf("%s", csv_buf);
-              }
-
-              if (((st == DSP_RUNNING) || ((st == DSP_DONE) && (dsp_prev == DSP_RUNNING))) &&
-                  ((pkt.sample_index % CSV_DECIMATION) == 0U))
-                  Csv_Send(&pkt);
+                  Csv_Send(DSP_FormatCsvHeader(csv_buf, CSV_BUF_LEN));
+              else if (((st == DSP_RUNNING) || (dsp_prev == DSP_RUNNING)) &&
+                       ((pkt.sample_index % CSV_DECIMATION) == 0U) && !transmitting)
+                  Csv_Send(DSP_FormatCsvLine(csv_buf, CSV_BUF_LEN, &pkt));
           }
           dsp_prev = st;
 
           /* OLED: riattivazione dopo un guasto e sospensione se assente */
-          if (AcqSync_OledNeedsReinit())
+          if ((FSM_GetState() != FSM_RUN) && AcqSync_OledNeedsReinit())
           {
-              OLED_Init(&hi2c1);
+              OLED_Init();
               FSM_RequestRedraw();
           }
           OLED_SetEnabled((AcqSync_GetActiveFaults() & FAULT_OLED_I2C) == 0U);
@@ -257,7 +254,7 @@ int _write(int file, char *ptr, int len)
 {
     uint32_t t0 = HAL_GetTick();
 
-    while ((huart2.gState != HAL_UART_STATE_READY) && ((HAL_GetTick() - t0) < UART_WAIT_MS))
+    while (transmitting && ((HAL_GetTick() - t0) < UART_WAIT_MS))
     {
     }
     HAL_UART_Transmit(&huart2, (uint8_t *)ptr, len, HAL_MAX_DELAY);
@@ -269,20 +266,20 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     AcqSync_AdcConvCpltCallback(hadc);
 }
 
-void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-    AcqSync_AdcErrorCallback(hadc);
+    if (huart == &huart2)
+        transmitting = 0;
 }
 
-static void Csv_Send(const SensorPacket_t *pkt)
+static void Csv_Send(int n)
 {
-    int n;
-
-    if (huart2.gState != HAL_UART_STATE_READY)
+    if (transmitting || (n <= 0) || (n >= (int)CSV_BUF_LEN))
         return;
-    n = DSP_FormatCsvLine(csv_buf, CSV_BUF_LEN, pkt);
-    if ((n > 0) && (n < (int)CSV_BUF_LEN))
-        HAL_UART_Transmit_DMA(&huart2, (uint8_t *)csv_buf, (uint16_t)n);
+
+    transmitting = 1;
+    if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)csv_buf, (uint16_t)n) != HAL_OK)
+        transmitting = 0;
 }
 
 /* LD2: acceso fisso durante una prova, lampeggio 1 Hz a riposo, 5 Hz con guasti attivi.

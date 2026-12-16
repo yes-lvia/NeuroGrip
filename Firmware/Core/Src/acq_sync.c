@@ -8,8 +8,6 @@
 #include "acq_sync.h"
 #include "mpu6500.h"
 
-#define ADC_DMA_LEN     1U      /* un solo canale (FSR): una conversione per ogni trigger di TIM6 */
-
 /* ---------------------------------------------------------------------------
  * Handle delle periferiche
  * ------------------------------------------------------------------------- */
@@ -17,11 +15,8 @@ static ADC_HandleTypeDef *adc_handle   = NULL;
 static TIM_HandleTypeDef *timer_handle = NULL;
 static I2C_HandleTypeDef *i2c_handle   = NULL;
 
-/* Buffer scritto dal DMA in modalita' circolare */
-static uint16_t adc_dma_buf[ADC_DMA_LEN];
-
 /* ---------------------------------------------------------------------------
- * Variabili condivise tra ISR (callback ADC/DMA) e main loop: volatile
+ * Variabili condivise tra ISR (callback ADC) e main loop: volatile
  * ------------------------------------------------------------------------- */
 static volatile uint8_t  tick_pending   = 0;   /* 1 = nuovo campione da servire          */
 static volatile uint16_t isr_fsr_raw    = 0;
@@ -29,13 +24,11 @@ static volatile uint32_t isr_time_ms    = 0;
 static volatile uint32_t isr_index      = 0;
 static volatile uint32_t sample_counter = 0;
 static volatile uint32_t isr_missed     = 0;   /* tick arrivati con il precedente ancora pendente */
-static volatile uint8_t  adc_error      = 0;
 
 /* ---------------------------------------------------------------------------
  * Stato usato solo nel main loop
  * ------------------------------------------------------------------------- */
 static uint16_t active_faults   = FAULT_NONE;
-static uint32_t last_sample_ms  = 0;
 static uint32_t missed_seen     = 0;
 static uint32_t last_recovery_ms = 0;
 
@@ -79,14 +72,6 @@ float FSR_VoltageToConductance(float voltage)
 /* ===========================================================================
  * Funzioni interne
  * ========================================================================= */
-
-static void adc_restart(void)
-{
-    /* Stessa strategia vista a lezione per l'overrun: arresto e riavvio di ADC + DMA.
-     * TIM6 continua a generare il TRGO, quindi la base dei tempi non cambia. */
-    HAL_ADC_Stop_DMA(adc_handle);
-    HAL_ADC_Start_DMA(adc_handle, (uint32_t *)adc_dma_buf, ADC_DMA_LEN);
-}
 
 static void fsr_check_faults(uint16_t raw)
 {
@@ -196,7 +181,7 @@ static void oled_check(void)
     oled_div = 0;
 
     /* Un solo tentativo con timeout breve: il controllo dura poche decine di us */
-    st = HAL_I2C_IsDeviceReady(i2c_handle, OLED_I2C_ADDR, 1, OLED_I2C_TIMEOUT_MS);
+    st = HAL_I2C_IsDeviceReady(i2c_handle, SSD1306_I2C_ADDR, 1, OLED_I2C_TIMEOUT_MS);
 
     if (st == HAL_OK)
     {
@@ -221,18 +206,6 @@ static void oled_check(void)
     }
 }
 
-static void adc_watchdog(void)
-{
-    /* Se il DMA si e' fermato (overrun, errore) non arrivano piu' callback:
-     * dopo 4 periodi senza campioni si dichiara il guasto e si riavvia la catena. */
-    if ((HAL_GetTick() - last_sample_ms) > ADC_STALL_TIMEOUT_MS)
-    {
-        active_faults |= FAULT_ADC;
-        adc_restart();
-        last_sample_ms = HAL_GetTick();
-    }
-}
-
 
 /* ===========================================================================
  * API
@@ -253,7 +226,7 @@ HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim,
     apply_imu_init_result(MPU6500_Init(i2c_handle));
 
     /* 2. Presenza dell'OLED */
-    if (HAL_I2C_IsDeviceReady(i2c_handle, OLED_I2C_ADDR, 3, OLED_I2C_TIMEOUT_MS) != HAL_OK)
+    if (HAL_I2C_IsDeviceReady(i2c_handle, SSD1306_I2C_ADDR, 3, OLED_I2C_TIMEOUT_MS) != HAL_OK)
     {
         active_faults |= FAULT_OLED_I2C;
         oled_err = OLED_MAX_CONSEC_ERR;
@@ -263,16 +236,15 @@ HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim,
     if (HAL_ADCEx_Calibration_Start(adc_handle, ADC_SINGLE_ENDED) != HAL_OK)
         return HAL_ERROR;
 
-    /* 4. ADC in attesa del trigger esterno (TRGO di TIM6), risultati trasferiti dal DMA */
-    st = HAL_ADC_Start_DMA(adc_handle, (uint32_t *)adc_dma_buf, ADC_DMA_LEN);
+    /* 4. ADC in attesa del trigger esterno (TRGO di TIM6), fine conversione segnalata con interrupt */
+    st = HAL_ADC_Start_IT(adc_handle);
     if (st != HAL_OK)
         return st;
 
     /* 5. Avvio del timer senza interrupt: il TRGO e' gestito in hardware */
-    last_sample_ms = HAL_GetTick();
     st = HAL_TIM_Base_Start(timer_handle);
     if (st != HAL_OK)
-        HAL_ADC_Stop_DMA(adc_handle);
+        HAL_ADC_Stop_IT(adc_handle);
 
     return st;
 }
@@ -287,19 +259,8 @@ uint8_t AcqSync_Process(SensorPacket_t *pkt)
     if (pkt == NULL)
         return 0;
 
-    /* Errore segnalato dalla HAL (overrun o errore DMA): riavvio della catena */
-    if (adc_error)
-    {
-        adc_error = 0;
-        active_faults |= FAULT_ADC;
-        adc_restart();
-    }
-
     if (!tick_pending)
-    {
-        adc_watchdog();
         return 0;
-    }
 
     /* Copia dei dati salvati dalla ISR, poi rilascio del flag.
      * Il prossimo tick arriva dopo 5 ms: la copia (poche istruzioni) e' completata molto prima.
@@ -309,9 +270,6 @@ uint8_t AcqSync_Process(SensorPacket_t *pkt)
     idx    = isr_index;
     missed = isr_missed;
     tick_pending = 0;
-
-    last_sample_ms = t_ms;
-    active_faults &= (uint16_t)~FAULT_ADC;
 
     if (missed != missed_seen)
     {
@@ -379,16 +337,9 @@ void AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc)
     if (tick_pending)
         isr_missed++;               /* il campione precedente non e' stato servito in tempo */
 
-    isr_fsr_raw = adc_dma_buf[0];
+    isr_fsr_raw = (uint16_t)HAL_ADC_GetValue(hadc);
     isr_time_ms = HAL_GetTick();
     isr_index   = sample_counter;
     sample_counter++;
     tick_pending = 1;
-}
-
-
-void AcqSync_AdcErrorCallback(ADC_HandleTypeDef *hadc)
-{
-    if (hadc == adc_handle)
-        adc_error = 1;
 }

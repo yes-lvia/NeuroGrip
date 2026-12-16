@@ -30,7 +30,6 @@ typedef enum
     FAULT_IMU_I2C    = 0x0004U,  /* errore I2C verso MPU-6500 (NACK, timeout, bus occupato)             */
     FAULT_IMU_ID     = 0x0008U,  /* WHO_AM_I diverso dal valore atteso                                  */
     FAULT_OLED_I2C   = 0x0010U,  /* OLED SSD1306 non risponde all'indirizzo 0x3C                        */
-    FAULT_ADC        = 0x0020U,  /* catena TIM6-ADC1-DMA ferma (nessun campione entro 4*Ts)             */
     FAULT_DEADLINE   = 0x0040U,  /* il main loop non ha servito un campione entro Ts (campione perso)   */
     FAULT_RTC        = 0x0100U   /* DS1307 assente, non raggiungibile su I2C3 o con ora non impostata.
                                   * Aggiornamento RTC: non e' generato da acq_sync e non interrompe le

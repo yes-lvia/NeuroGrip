@@ -32,14 +32,12 @@
 /* Fattori di conversione */
 #define ACCEL_SENS_4G       8192.0f     /* LSB/g          */
 #define GYRO_SENS_500       65.5f       /* LSB/(deg/s)    */
-#define TEMP_SENS           333.87f     /* LSB/degC       */
-#define TEMP_ROOM_C         21.0f       /* degC a 0 LSB   */
 
 static I2C_HandleTypeDef *i2c_imu = NULL;
 static uint8_t consec_err = 0;
 static uint8_t who_am_i = 0;
 
-/* Tabella di configurazione {registro, valore}: scritta e poi riletta per verifica. */
+/* Tabella di configurazione {registro, valore}. */
 static const uint8_t imu_config[][2] =
 {
     { REG_PWR_MGMT_1,    0x01U },  /* SLEEP = 0, CLKSEL = 1 (PLL del giroscopio se pronto)   */
@@ -88,8 +86,6 @@ static HAL_StatusTypeDef read_regs(uint8_t reg, uint8_t *buff, uint16_t len)
 
 int8_t MPU6500_Init(I2C_HandleTypeDef *hi2c)
 {
-    uint8_t readback;
-
     if (hi2c == NULL)
         return MPU6500_ERR_PARAM;
 
@@ -107,17 +103,11 @@ int8_t MPU6500_Init(I2C_HandleTypeDef *hi2c)
     if ((who_am_i != MPU6500_WHO_AM_I_VAL) && (who_am_i != MPU9250_WHO_AM_I_VAL))
         return MPU6500_ERR_ID;
 
-    /* 3. Scrittura e rilettura dei registri di configurazione (ciclo limitato a N_CONFIG_REGS) */
+    /* 3. Scrittura dei registri di configurazione (ciclo limitato a N_CONFIG_REGS) */
     for (uint8_t i = 0; i < N_CONFIG_REGS; i++)
     {
         if (write_reg(imu_config[i][0], imu_config[i][1]) != HAL_OK)
             return MPU6500_ERR_I2C;
-
-        if (read_regs(imu_config[i][0], &readback, 1) != HAL_OK)
-            return MPU6500_ERR_I2C;
-
-        if (readback != imu_config[i][1])
-            return MPU6500_ERR_I2C;     /* scrittura non andata a buon fine */
     }
 
     consec_err = 0;
@@ -153,7 +143,6 @@ int8_t MPU6500_ReadAll(MPU6500_Data_t *data)
         data->accel_g[i]  = (float)raw[i]      / ACCEL_SENS_4G;
         data->gyro_dps[i] = (float)raw[i + 4U] / GYRO_SENS_500;
     }
-    data->temp_c = (float)raw[3] / TEMP_SENS + TEMP_ROOM_C;
 
     return MPU6500_OK;
 }

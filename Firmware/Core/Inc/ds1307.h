@@ -14,7 +14,6 @@
 #define DS1307_OK 		0
 #define DS1307_ERR		-1
 #define DS1307_IC2_ERR	-2
-#define DS1307_NOT_SET	-3	/* NeuroGrip: oscillatore fermo, data/ora da impostare */
 
 
 typedef struct

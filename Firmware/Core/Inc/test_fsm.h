@@ -35,7 +35,6 @@
  * Temporizzazioni [campioni da 5 ms]
  * ------------------------------------------------------------------------- */
 #define FSM_MS(ms)              ((uint32_t)(ms) / NG_TS_MS)
-#define BTN_STABLE_TICKS        4U              /* antirimbalzo: 20 ms                  */
 #define BTN_LONG_TICKS          FSM_MS(1500)    /* pressione lunga                      */
 #define READY_TICKS             FSM_MS(3000)    /* conto alla rovescia prima della prova */
 #define UI_REFRESH_TICKS        FSM_MS(100)     /* aggiornamento OLED a 10 Hz            */
@@ -49,7 +48,7 @@
 #define TAP_CUE_WINDOW_MS       DSP_TAP_STOP_MS
 
 /* Guasti che interrompono una prova (l'OLED non e' necessario alla misura) */
-#define FSM_ABORT_FAULTS        (FAULT_MASK_FSR | FAULT_IMU_I2C | FAULT_IMU_ID | FAULT_ADC)
+#define FSM_ABORT_FAULTS        (FAULT_MASK_FSR | FAULT_IMU_I2C | FAULT_IMU_ID)
 
 typedef enum
 {

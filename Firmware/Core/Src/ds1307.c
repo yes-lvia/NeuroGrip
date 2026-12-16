@@ -4,10 +4,6 @@
  *  Created on: Nov 24, 2026
  *      Author: Martino Giaquinto
  *
- *  NeuroGrip: driver degli esempi del corso con tre modifiche, marcate "NeuroGrip":
- *   - timeout finito (DS1307_TIMEOUT_MS) al posto di HAL_MAX_DELAY;
- *   - controllo del bit CH (oscillatore fermo) in lettura -> DS1307_NOT_SET;
- *   - maschera dei bit CH e 12/24 ore prima della conversione BCD.
  */
 
 
@@ -39,14 +35,7 @@
 #define DS1307_CONTROL_RS0			0
 
 #define MAX_RETRY					3
-
-/* NeuroGrip: timeout finito al posto di HAL_MAX_DELAY. Una lettura di 7 byte a 100 kHz
- * richiede circa 1 ms; con l'RTC scollegato la funzione termina invece di bloccare il firmware. */
 #define DS1307_TIMEOUT_MS			5
-
-/* NeuroGrip: bit di controllo nei registri (datasheet DS1307) */
-#define DS1307_CH_BIT				0x80	/* registro 0x00, bit 7: oscillatore fermo (Clock Halt) */
-#define DS1307_12H_BIT				0x40	/* registro 0x02, bit 6: modalita' 12 ore               */
 
 static I2C_HandleTypeDef* i2c_rtc = NULL;
 
@@ -127,16 +116,9 @@ int8_t ds1307rtc_get_date_time(DS1307_DateTimeTypeDef* hdt)
 		return DS1307_IC2_ERR;
 	}
 
-	/* NeuroGrip: con il bit CH a 1 l'oscillatore e' fermo (modulo nuovo o batteria scarica):
-	 * l'ora non e' valida finche' non viene impostata con ds1307rtc_set_date_time() */
-	if (in_buff[0] & DS1307_CH_BIT)
-	{
-		return DS1307_NOT_SET;
-	}
-
-	hdt->seconds = bcd2Dec(in_buff[0] & 0x7F);
+	hdt->seconds = bcd2Dec(in_buff[0]);
 	hdt->minutes = bcd2Dec(in_buff[1]);
-	hdt->hours = bcd2Dec(in_buff[2] & 0x3F);	/* NeuroGrip: modalita' 24 ore (bit 6 = 0) */
+	hdt->hours = bcd2Dec(in_buff[2]);
 	hdt->day = bcd2Dec(in_buff[3]);
 	hdt->date = bcd2Dec(in_buff[4]);
 	hdt->month = bcd2Dec(in_buff[5]);

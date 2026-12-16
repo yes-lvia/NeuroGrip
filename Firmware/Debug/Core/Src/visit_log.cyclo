@@ -1,4 +1,4 @@
-../Core/Src/visit_log.c:22:16:read_rtc	2
+../Core/Src/visit_log.c:22:16:read_rtc	3
 ../Core/Src/visit_log.c:28:13:format_time	1
 ../Core/Src/visit_log.c:39:9:VisitLog_Init	2
 ../Core/Src/visit_log.c:52:9:VisitLog_RtcOk	1

@@ -2,12 +2,12 @@
  * acq_sync.h
  *
  *  NeuroGrip - Fase 2
- *  Acquisizione sincrona a 200 Hz (TIM6 -> TRGO -> ADC1 -> DMA), lettura IMU, controllo OLED,
+ *  Acquisizione sincrona a 200 Hz (TIM6 -> TRGO -> ADC1), lettura IMU, controllo OLED,
  *  costruzione dei pacchetti SensorPacket_t e fault handling.
  *
  *  Schema temporale (un ciclo ogni Ts = 5 ms):
  *   t_k   : update event di TIM6 -> TRGO avvia in hardware la conversione ADC1 (nessuna ISR del timer)
- *   +3 us : fine conversione, il DMA copia il risultato in memoria -> HAL_ADC_ConvCpltCallback
+ *   +3 us : fine conversione -> HAL_ADC_ConvCpltCallback
  *           (ISR breve: salva raw, tempo e indice, alza tick_pending)
  *   main  : AcqSync_Process() vede tick_pending, legge l'IMU via I2C (fuori dall'ISR),
  *           valuta i fault e costruisce il pacchetto.
@@ -21,6 +21,7 @@
 #include "adc.h"
 #include "tim.h"
 #include "i2c.h"
+#include "ssd1306.h"
 
 /* ---------------------------------------------------------------------------
  * Parametri FSR402 (partitore con pull-down da 10 kOhm alimentato a 3.3 V)
@@ -37,14 +38,12 @@
 /* ---------------------------------------------------------------------------
  * Parametri I2C / OLED / temporizzazione
  * ------------------------------------------------------------------------- */
-#define OLED_I2C_ADDR               (0x3CU << 1)
 #define OLED_I2C_TIMEOUT_MS         2U
 #define OLED_CHECK_PERIOD_SAMPLES   200U        /* controllo presenza OLED ogni 1 s       */
 #define OLED_MAX_CONSEC_ERR         3U
 #define I2C_RECOVERY_INTERVAL_MS    1000U       /* al massimo un tentativo di recupero al secondo */
-#define ADC_STALL_TIMEOUT_MS        (4U * NG_TS_MS)  /* nessun campione per 20 ms -> FAULT_ADC */
 
-/* Inizializzazione: IMU, controllo OLED, calibrazione ADC, avvio ADC1 DMA e TIM6.
+/* Inizializzazione: IMU, controllo OLED, calibrazione ADC, avvio di ADC1 e TIM6.
  * Restituisce HAL_ERROR solo se ADC o TIM6 non partono; i guasti dei sensori sono
  * riportati nei flag e non bloccano l'avvio. */
 HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim, I2C_HandleTypeDef *hi2c);
@@ -69,7 +68,6 @@ uint32_t AcqSync_GetMissedSamples(void);
 
 /* Da richiamare dentro le callback HAL in main.c */
 void     AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc);
-void     AcqSync_AdcErrorCallback(ADC_HandleTypeDef *hadc);
 
 /* Conversioni FSR */
 float    FSR_RawToVoltage(uint16_t raw);            /* [V]                               */

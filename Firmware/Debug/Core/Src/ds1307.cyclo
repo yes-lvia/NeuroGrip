@@ -1,5 +1,5 @@
-../Core/Src/ds1307.c:59:9:bcd2Dec	1
-../Core/Src/ds1307.c:71:9:dec2Bcd	1
-../Core/Src/ds1307.c:78:8:ds1307rtc_init	2
-../Core/Src/ds1307.c:91:8:ds1307rtc_get_date_time	3
-../Core/Src/ds1307.c:150:8:ds1307rtc_set_date_time	2
+../Core/Src/ds1307.c:48:9:bcd2Dec	1
+../Core/Src/ds1307.c:60:9:dec2Bcd	1
+../Core/Src/ds1307.c:67:8:ds1307rtc_init	2
+../Core/Src/ds1307.c:80:8:ds1307rtc_get_date_time	2
+../Core/Src/ds1307.c:132:8:ds1307rtc_set_date_time	2

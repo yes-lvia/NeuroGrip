@@ -21,7 +21,7 @@ static char    visit_start[VLOG_TIME_LEN]  = "---------- --:--:--";
 
 static uint8_t read_rtc(DS1307_DateTimeTypeDef *dt)
 {
-    rtc_ok = (ds1307rtc_get_date_time(dt) == DS1307_OK) ? 1U : 0U;
+    rtc_ok = ((ds1307rtc_get_date_time(dt) == DS1307_OK) && (dt->seconds <= 59U)) ? 1U : 0U;
     return rtc_ok;
 }
 

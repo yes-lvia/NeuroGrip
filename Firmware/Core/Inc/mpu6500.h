@@ -43,7 +43,6 @@ typedef struct
 {
     float accel_g[3];       /* [g]      */
     float gyro_dps[3];      /* [deg/s]  */
-    float temp_c;           /* [degC] temperatura del die */
 } MPU6500_Data_t;
 
 /* Verifica presenza e WHO_AM_I, poi scrive e rilegge i registri di configurazione. */

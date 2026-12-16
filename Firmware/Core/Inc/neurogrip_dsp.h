@@ -6,7 +6,7 @@
  *  confronto mano destra / mano sinistra, alert e score orientativo 0-4.
  *
  *  Uso:
- *   1. DSP_Init(NULL)                         -> configurazione di default
+ *   1. DSP_Init()                              -> inizializzazione
  *   2. DSP_StartTest(HAND_RIGHT, TEST_REST)   -> avvio di una prova
  *   3. DSP_ProcessPacket(&pkt) a ogni pacchetto della Fase 2, finche' restituisce DSP_DONE
  *   4. ripetere 2-3 per le 3 prove e le 2 mani
@@ -67,75 +67,28 @@ typedef enum
 } NG_Alert_t;
 
 /* ---------------------------------------------------------------------------
- * Configurazione (soglie). Livelli di score: 4 soglie crescenti -> score 0..4
- * ------------------------------------------------------------------------- */
-typedef struct
-{
-    /* Prova 1 */
-    float rest_fsr_max_us;          /* FSR filtrato sotto questa conduttanza = mano rilassata       */
-    float rest_min_relaxed_frac;    /* frazione minima di campioni rilassati per validare la prova  */
-    float tremor_zc_deadband_g;     /* banda morta degli attraversamenti dello zero                 */
-    float tremor_rms_alert_g;       /* RMS 4-6 Hz oltre cui si segnala tremore                      */
-    float tremor_f_min_hz;          /* intervallo di frequenza accettato per il tremore             */
-    float tremor_f_max_hz;
-
-    /* Prova 2 */
-    float pinch_min_peak_us;        /* picco minimo per considerare valida la presa                 */
-    float pinch_hold_skip_s;        /* secondi esclusi dopo l'inizio della presa (transitorio)      */
-    float pinch_min_hold_s;         /* durata minima della fase di mantenimento                     */
-    float release_alert_ms;
-    float instab_alert_pct;         /* RMS 4-8 Hz in % del picco                                    */
-
-    /* Prova 3 */
-    float tap_min_range_us;
-    float tap_th_high_frac;         /* soglia alta di contatto FSR                                  */
-    float tap_th_low_frac;          /* soglia bassa (isteresi)                                      */
-    float tap_refractory_ms;        /* tempo minimo tra due colpi                                   */
-    float tap_gyro_min_dps;         /* picco minimo del giroscopio nel ciclo (fusione), 0 = disattivato */
-    float tap_decrement_alert_pct;
-    float tap_freq_alert_hz;        /* frequenza sotto cui si segnala lentezza                      */
-
-    /* Confronto bilaterale e qualita' del segnale */
-    float asym_alert_pct;           /* |indice di asimmetria| oltre cui si segnala                  */
-    float max_invalid_frac;         /* frazione massima di campioni con fault o persi per prova     */
-
-    /* Soglie dei livelli di score (crescenti; per la frequenza di tapping decrescenti) */
-    float score_tremor_g[4];
-    float score_instab_pct[4];
-    float score_release_ms[4];
-    float score_tap_dec_pct[4];
-    float score_tap_freq_hz[4];
-} DSP_Config_t;
-
-extern const DSP_Config_t DSP_DEFAULT_CONFIG;
-
-/* ---------------------------------------------------------------------------
  * Risultati di una mano
  * ------------------------------------------------------------------------- */
 typedef struct
 {
     /* Prova 1: tremore a riposo */
-    uint8_t  rest_done, rest_valid;
+    uint8_t  rest_valid;
     float    rest_relaxed_frac;     /* frazione di campioni con FSR < soglia      */
     float    tremor_rms_g;          /* biomarcatore 1: RMS accelerazione 4-6 Hz [g] */
     float    tremor_freq_hz;        /* frequenza dominante (zero-crossing) [Hz]    */
 
     /* Prova 2: pinza isometrica e rilascio */
-    uint8_t  pinch_done, pinch_valid;
+    uint8_t  pinch_valid;
     float    pinch_peak_us;         /* picco della forza filtrata [uS]                  */
-    float    instab_rms_us;         /* biomarcatore 2: RMS FSR 4-8 Hz nel mantenimento [uS] */
-    float    instab_pct;            /* instab_rms_us / pinch_peak_us * 100 [%]          */
+    float    instab_pct;            /* biomarcatore 2: RMS FSR 4-8 Hz in % del picco [%] */
     float    release_ms;            /* biomarcatore 3: tempo 90% -> 10% [ms]            */
 
     /* Prova 3: finger tapping */
-    uint8_t  tap_done, tap_valid;
+    uint8_t  tap_valid;
     uint16_t tap_count;
     float    tap_freq_hz;           /* biomarcatore 4a: frequenza media dei colpi [Hz]     */
     float    se_amp_pct;            /* biomarcatore 4b: decremento di ampiezza (FSR) [%]   */
     float    se_vel_pct;            /* biomarcatore 4c: decremento di velocita' (gyro) [%] */
-
-    /* Qualita' del segnale: campioni con fault o persi, per prova (indice 0 = prova 1) */
-    uint16_t invalid_samples[3];
 
     uint16_t alert_flags;           /* NG_Alert_t riferiti a questa mano */
     uint8_t  score;                 /* score orientativo 0-4             */
@@ -183,7 +136,7 @@ typedef struct
 /* ---------------------------------------------------------------------------
  * API
  * ------------------------------------------------------------------------- */
-void                 DSP_Init(const DSP_Config_t *cfg);
+void                 DSP_Init(void);
 uint8_t              DSP_StartTest(NG_Hand_t hand, NG_Test_t test);
 void                 DSP_AbortTest(void);       /* Fase 4: annulla la prova in corso senza calcolare metriche */
 NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);

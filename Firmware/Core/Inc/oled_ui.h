@@ -2,7 +2,7 @@
  * oled_ui.h
  *
  *  NeuroGrip - Fase 4
- *  Driver leggero per display SSD1306 128x64 su I2C (HAL) e schermate dell'interfaccia.
+ *  Schermate dell'interfaccia sul display SSD1306 128x64 (libreria stm32-ssd1306).
  *  Aggiornamento RTC: UI_Welcome con data e ora, nuova UI_VisitInfo (pagina 3/3 del report).
  *
  *  Strategia non bloccante:
@@ -18,45 +18,17 @@
 
 #include <stdint.h>
 #include "i2c.h"
+#include "ssd1306.h"
 #include "neurogrip_dsp.h"
-
-/* ---------------------------------------------------------------------------
- * Parametri del display
- * ------------------------------------------------------------------------- */
-#define SSD1306_I2C_ADDR        (0x3CU << 1)    /* indirizzo a 7 bit 0x3C (SA0 = 0), shiftato per la HAL */
-#define SSD1306_TIMEOUT_MS      5U
-#define SSD1306_WIDTH           128U
-#define SSD1306_HEIGHT          64U
-#define SSD1306_PAGES           8U              /* 8 pagine da 8 righe di pixel */
-
-/* Byte di controllo I2C (datasheet SSD1306, par. 8.1.5): Co = 0, D/C# = 0 comando, 1 dato */
-#define SSD1306_CTRL_CMD        0x00U
-#define SSD1306_CTRL_DATA       0x40U
-
-/* Testo: font 5x7 in una cella 6x8 -> 21 caratteri per riga, 8 righe */
-#define OLED_CHAR_W             6U
-#define OLED_CHAR_H             8U
 
 /* ---------------------------------------------------------------------------
  * Driver
  * ------------------------------------------------------------------------- */
-HAL_StatusTypeDef OLED_Init(I2C_HandleTypeDef *hi2c);   /* sequenza di inizializzazione (solo comandi) */
-HAL_StatusTypeDef OLED_FlushBlocking(void);             /* invio completo (~25 ms): solo all'avvio     */
+HAL_StatusTypeDef OLED_Init(void);
 void    OLED_SetEnabled(uint8_t en);                    /* 0 = display assente: nessun traffico I2C   */
 void    OLED_StartFrame(void);                          /* avvia l'invio non bloccante del framebuffer */
 uint8_t OLED_Task(void);                                /* invia al massimo una pagina; 1 = inviata    */
 uint8_t OLED_IsBusy(void);                              /* 1 = invio del frame in corso                */
-
-/* ---------------------------------------------------------------------------
- * Grafica sul framebuffer (nessun accesso al bus)
- * color: 1 = pixel acceso, 0 = pixel spento
- * ------------------------------------------------------------------------- */
-void OLED_Clear(void);
-void OLED_SetPixel(int16_t x, int16_t y, uint8_t color);
-void OLED_FillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t color);
-void OLED_DrawRect(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t color);
-void OLED_DrawChar(int16_t x, int16_t y, char c, uint8_t scale, uint8_t color);
-void OLED_DrawString(int16_t x, int16_t y, const char *s, uint8_t scale, uint8_t color);
 
 /* ---------------------------------------------------------------------------
  * Schermate dell'interfaccia
@@ -65,7 +37,7 @@ void UI_Welcome(const char *now, uint8_t rtc_ok);   /* now = "AAAA-MM-GG hh:mm:s
 void UI_Instructions(NG_Hand_t hand, NG_Test_t test);
 void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint8_t seconds_left);
 void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total_ms,
-             const char *cue, float fsr_us, uint16_t faults);
+             const char *cue, float fsr_us, uint16_t faults, uint8_t full);
 void UI_Result(NG_Hand_t hand, NG_Test_t test, const HandMetrics_t *m, uint8_t valid, uint8_t can_retry);
 void UI_HandSwitch(void);
 void UI_Fault(uint16_t cause, uint16_t now);   /* causa dell'annullamento e stato attuale */
