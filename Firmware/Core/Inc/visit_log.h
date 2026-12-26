@@ -1,43 +1,36 @@
 /*
  * visit_log.h
  *
- *  NeuroGrip - Aggiornamento RTC e registrazione su PC
- *  Data e ora degli eventi della visita (DS1307 su I2C3).
+ *  NeuroGrip - date and time of the visit events (DS1307 on I2C3).
  *
- *  Righe di evento trasmesse sulla UART (lette e salvate da PC_tools/neurogrip_logger.py):
- *    # EVT,<id visita>,<tipo>,<mano>,<prova>,<AAAA-MM-GG hh:mm:ss>,<tick_ms>
- *  tick_ms e' HAL_GetTick() nello stesso istante della lettura dell'RTC: poiche' anche la
- *  colonna t_ms del CSV e' HAL_GetTick(), il PC ricava l'ora assoluta di ogni campione come
- *    ora_evento + (t_ms - tick_ms)
- *  L'RTC ha risoluzione di 1 s: l'ora assoluta ha un'incertezza inferiore a 1 s, mentre
- *  i tempi relativi all'interno di una prova restano al millisecondo.
+ *  Row sent over the UART for each event:
+ *    # EVT,<visit id>,<type>,<hand>,<test>,<YYYY-MM-DD hh:mm:ss>,<tick_ms>
+ *  tick_ms is HAL_GetTick(), like the t_ms column of the CSV: it links the samples to date and time
+ *  (sample time = event time + t_ms - tick_ms).
  */
 
-#ifndef INC_VISIT_LOG_H_
-#define INC_VISIT_LOG_H_
+#ifndef INC_VISIT_LOG_H_                                        /* Multiple inclusion guard */
+#define INC_VISIT_LOG_H_                                        /* Marks the file as already included */
 
-#include <stdint.h>
-#include <stddef.h>
-#include "i2c.h"
+#include <stdint.h>                                             /* Fixed-width integer types */
+#include "i2c.h"                                                /* I2C handle */
 
-#define VLOG_TIME_LEN       20U     /* "AAAA-MM-GG hh:mm:ss" + terminatore */
-#define VLOG_ID_LEN         16U     /* "AAAAMMGG-hhmmss" + terminatore     */
+#define VLOG_TIME_LEN       32U                                 /* Room for "YYYY-MM-DD hh:mm:ss" */
 
-/* Inizializza il DS1307 e trasmette l'evento BOOT. Restituisce 1 se l'RTC e' disponibile. */
-uint8_t     VisitLog_Init(I2C_HandleTypeDef *hi2c_rtc);
+/* Initializes the DS1307 and sends the BOOT event. Returns 1 if the time is available. */
+uint8_t     VisitLog_Init(I2C_HandleTypeDef *hi2c_rtc);         /* Clock startup */
 
-/* 1 = RTC raggiungibile e con ora impostata nell'ultima lettura */
-uint8_t     VisitLog_RtcOk(void);
+/* 1 = last DS1307 reading successful and clock running */
+uint8_t     VisitLog_RtcOk(void);                               /* Time validity */
 
-/* Legge l'RTC e scrive "AAAA-MM-GG hh:mm:ss" (oppure "---------- --:--:--" se non disponibile) */
-void        VisitLog_Now(char *buf, size_t len);
+/* Current date and time as text (buf of at least VLOG_TIME_LEN characters) */
+void        VisitLog_Now(char *buf);                            /* Current time as text */
 
-/* Nuova visita: identificativo ricavato da data e ora di inizio */
-void        VisitLog_NewVisit(void);
-const char *VisitLog_GetVisitId(void);
-const char *VisitLog_GetVisitStart(void);
+/* New visit: identifier obtained from the start date and time */
+void        VisitLog_NewVisit(void);                            /* Creates the visit identifier */
+const char *VisitLog_GetVisitId(void);                          /* Returns the identifier */
 
-/* Trasmette una riga di evento. hand: 0 = DX, 1 = SX, -1 = nessuna; test: 0..3 */
-void        VisitLog_Event(const char *type, int8_t hand, uint8_t test);
+/* Sends an event. hand: 0 = right, 1 = left, -1 = none; test: 0..3 */
+void        VisitLog_Event(const char *type, int8_t hand, uint8_t test);  /* Sends the event over the UART */
 
-#endif /* INC_VISIT_LOG_H_ */
+#endif                                                          /* INC_VISIT_LOG_H_ */

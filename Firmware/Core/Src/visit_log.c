@@ -1,100 +1,83 @@
 /*
  * visit_log.c
  *
- *  NeuroGrip - Aggiornamento RTC e registrazione su PC
- *  Data e ora degli eventi (DS1307).
+ *  NeuroGrip - date and time of the visit events (DS1307 on I2C3).
  */
 
-#include <stdio.h>
-#include "main.h"
-#include "ds1307.h"
-#include "visit_log.h"
+#include <stdio.h>                                              /* printf and snprintf */
+#include "main.h"                                               /* HAL functions */
+#include "ds1307.h"                                             /* DS1307 driver */
+#include "visit_log.h"                                          /* Module interface */
 
-static uint8_t rtc_ok = 0;
-static char    visit_id[VLOG_ID_LEN]       = "nessuna";
-static char    visit_start[VLOG_TIME_LEN]  = "---------- --:--:--";
+static DS1307_DateTimeTypeDef datetime;                         /* Last date and time read */
+static uint8_t rtc_ok = 0;                                      /* 1 = valid time */
+static char    visit_id[32] = "nessuna";                        /* Visit identifier */
 
 
-/* ===========================================================================
- * Funzioni di supporto
- * ========================================================================= */
-
-static uint8_t read_rtc(DS1307_DateTimeTypeDef *dt)
+/* Updates datetime. If the CH bit (bit 7 of the seconds) is 1 the clock is stopped, i.e. the time
+ * has never been set: the converted seconds are >= 80 and the reading is not valid. */
+static void read_rtc(void)                                      /* Clock reading */
 {
-    rtc_ok = ((ds1307rtc_get_date_time(dt) == DS1307_OK) && (dt->seconds <= 59U)) ? 1U : 0U;
-    return rtc_ok;
+    /* Valid if the reading succeeds and the clock is running */
+    rtc_ok = (ds1307rtc_get_date_time(&datetime) == DS1307_OK) && (datetime.seconds <= 59U);
 }
 
-static void format_time(const DS1307_DateTimeTypeDef *dt, char *buf, size_t len)
+uint8_t VisitLog_Init(I2C_HandleTypeDef *hi2c_rtc)              /* Clock initialization */
 {
-    snprintf(buf, len, "20%02u-%02u-%02u %02u:%02u:%02u",
-             dt->year, dt->month, dt->date, dt->hours, dt->minutes, dt->seconds);
+    if (ds1307rtc_init(hi2c_rtc) != DS1307_OK)                  /* DS1307 missing */
+        printf("DS1307 non rilevato\r\n");                      /* Reports the error over the UART */
+
+    VisitLog_Event("BOOT", -1, 0);                              /* Records the power-on */
+    return rtc_ok;                                              /* Returns the time validity */
 }
 
-
-/* ===========================================================================
- * API
- * ========================================================================= */
-
-uint8_t VisitLog_Init(I2C_HandleTypeDef *hi2c_rtc)
+uint8_t VisitLog_RtcOk(void)                                    /* Clock status */
 {
-    DS1307_DateTimeTypeDef dt;
-
-    if (ds1307rtc_init(hi2c_rtc) != DS1307_OK)
-        rtc_ok = 0;
-    else
-        (void)read_rtc(&dt);
-
-    VisitLog_Event("BOOT", -1, 0);
-    return rtc_ok;
+    return rtc_ok;                                              /* 1 = valid time */
 }
 
-uint8_t VisitLog_RtcOk(void)
+void VisitLog_Now(char *buf)                                    /* Date and time as text */
 {
-    return rtc_ok;
+    read_rtc();                                                 /* Updates date and time */
+    if (rtc_ok)                                                 /* Valid time */
+        /* Format YYYY-MM-DD hh:mm:ss */
+        snprintf(buf, VLOG_TIME_LEN, "20%02u-%02u-%02u %02u:%02u:%02u", datetime.year, datetime.month,
+                 /* Day, hours, minutes and seconds */
+                 datetime.date, datetime.hours, datetime.minutes, datetime.seconds);
+    else                                                        /* Time not available */
+        snprintf(buf, VLOG_TIME_LEN, "---------- --:--:--");    /* Placeholder text */
 }
 
-void VisitLog_Now(char *buf, size_t len)
+void VisitLog_NewVisit(void)                                    /* Identifier creation */
 {
-    DS1307_DateTimeTypeDef dt;
-
-    if (read_rtc(&dt))
-        format_time(&dt, buf, len);
-    else
-        snprintf(buf, len, "---------- --:--:--");
-}
-
-void VisitLog_NewVisit(void)
-{
-    VisitLog_Now(visit_start, sizeof(visit_start));
-
-    if (rtc_ok)
-    {
-        /* "AAAA-MM-GG hh:mm:ss" -> "AAAAMMGG-hhmmss" */
-        const char *s = visit_start;
-        snprintf(visit_id, sizeof(visit_id), "%.4s%.2s%.2s-%.2s%.2s%.2s",
-                 s, s + 5, s + 8, s + 11, s + 14, s + 17);
-    }
-    else
-    {
-        /* Senza RTC l'identificativo deriva dal tempo dall'accensione */
+    read_rtc();                                                 /* Updates date and time */
+    if (rtc_ok)                                                 /* Valid time */
+        /* Format YYYYMMDD-hhmmss */
+        snprintf(visit_id, sizeof(visit_id), "20%02u%02u%02u-%02u%02u%02u", datetime.year, datetime.month,
+                 /* Day, hours, minutes and seconds */
+                 datetime.date, datetime.hours, datetime.minutes, datetime.seconds);
+    else                                                        /* Time not available */
+        /* Seconds since power-on */
         snprintf(visit_id, sizeof(visit_id), "T%lu", (unsigned long)(HAL_GetTick() / 1000U));
-    }
 }
 
-const char *VisitLog_GetVisitId(void)    { return visit_id; }
-const char *VisitLog_GetVisitStart(void) { return visit_start; }
-
-void VisitLog_Event(const char *type, int8_t hand, uint8_t test)
+const char *VisitLog_GetVisitId(void)                           /* Identifier getter */
 {
-    char now[VLOG_TIME_LEN];
-    uint32_t tick;
+    return visit_id;                                            /* Returns the text */
+}
 
-    /* Lettura dell'RTC e del tick nello stesso istante (la lettura I2C dura ~1 ms) */
-    VisitLog_Now(now, sizeof(now));
-    tick = HAL_GetTick();
+void VisitLog_Event(const char *type, int8_t hand, uint8_t test)  /* Sends an event over the UART */
+{
+    char now[VLOG_TIME_LEN];                                    /* Date and time of the event */
+    const char *hand_name = "-";                                /* No associated hand */
 
-    printf("# EVT,%s,%s,%s,%u,%s,%lu\r\n", visit_id, type,
-           (hand == 0) ? "DX" : (hand == 1) ? "SX" : "-",
-           (unsigned)test, now, (unsigned long)tick);
+    if (hand == 0)                                              /* Right hand */
+        hand_name = "DX";                                       /* Text for the right hand */
+    else if (hand == 1)                                         /* Left hand */
+        hand_name = "SX";                                       /* Text for the left hand */
+
+    VisitLog_Now(now);                                          /* Reads date and time */
+    /* Sends the event row */
+    printf("# EVT,%s,%s,%s,%u,%s,%lu\r\n", visit_id, type, hand_name, (unsigned)test, now,
+           (unsigned long)HAL_GetTick());                       /* Time in milliseconds */
 }

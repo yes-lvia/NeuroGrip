@@ -19,7 +19,7 @@
 /* USER CODE END Header */
 
 /* Includes ------------------------------------------------------------------*/
-#include "dma.h"
+#include "dma.h"                                                /* Module interface */
 
 /* USER CODE BEGIN 0 */
 
@@ -36,17 +36,17 @@
 /**
   * Enable DMA controller clock
   */
-void MX_DMA_Init(void)
+void MX_DMA_Init(void)                                          /* DMA initialization */
 {
 
   /* DMA controller clock enable */
-  __HAL_RCC_DMAMUX1_CLK_ENABLE();
-  __HAL_RCC_DMA1_CLK_ENABLE();
+  __HAL_RCC_DMAMUX1_CLK_ENABLE();                               /* Clock of the DMA request multiplexer */
+  __HAL_RCC_DMA1_CLK_ENABLE();                                  /* DMA1 clock */
 
   /* DMA interrupt init */
   /* DMA1_Channel2_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(DMA1_Channel2_IRQn, 0, 0);
-  HAL_NVIC_EnableIRQ(DMA1_Channel2_IRQn);
+  HAL_NVIC_SetPriority(DMA1_Channel2_IRQn, 0, 0);               /* Highest priority (0) */
+  HAL_NVIC_EnableIRQ(DMA1_Channel2_IRQn);                       /* Enables the channel 2 interrupt */
 
 }
 

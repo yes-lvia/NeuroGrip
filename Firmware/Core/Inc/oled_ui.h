@@ -1,48 +1,35 @@
 /*
  * oled_ui.h
  *
- *  NeuroGrip - Fase 4
- *  Schermate dell'interfaccia sul display SSD1306 128x64 (libreria stm32-ssd1306).
- *  Aggiornamento RTC: UI_Welcome con data e ora, nuova UI_VisitInfo (pagina 3/3 del report).
+ *  NeuroGrip - screens on the SSD1306 128x64 display (afiskon/stm32-ssd1306 library).
  *
- *  Strategia non bloccante:
- *   - il disegno avviene in un framebuffer in RAM (1024 byte), senza traffico I2C;
- *   - OLED_StartFrame() avvia l'invio del framebuffer;
- *   - OLED_Task(), chiamata una volta per campione (ogni 5 ms), invia UNA sola pagina
- *     (128 byte, circa 3 ms a 400 kHz). Un frame completo richiede 8 campioni = 40 ms.
- *  In questo modo nessuna chiamata I2C supera il periodo di campionamento Ts = 5 ms.
+ *  ssd1306_UpdateScreen() sends the whole screen and at 400 kHz blocks the CPU for about 25 ms,
+ *  i.e. 5 samples. To avoid losing samples, the screen is sent one page (128 bytes, about 3 ms)
+ *  at a time: OLED_Task() sends one page per sample, so a full screen takes 8 samples.
  */
 
-#ifndef INC_OLED_UI_H_
-#define INC_OLED_UI_H_
+#ifndef INC_OLED_UI_H_                                          /* Multiple inclusion guard */
+#define INC_OLED_UI_H_                                          /* Marks the file as already included */
 
-#include <stdint.h>
-#include "i2c.h"
-#include "ssd1306.h"
-#include "neurogrip_dsp.h"
+#include <stdint.h>                                             /* Fixed-width integer types */
+#include "i2c.h"                                                /* HAL_StatusTypeDef and I2C handle */
+#include "neurogrip_dsp.h"                                      /* Hand, test and result types */
 
-/* ---------------------------------------------------------------------------
- * Driver
- * ------------------------------------------------------------------------- */
-HAL_StatusTypeDef OLED_Init(void);
-void    OLED_SetEnabled(uint8_t en);                    /* 0 = display assente: nessun traffico I2C   */
-void    OLED_StartFrame(void);                          /* avvia l'invio non bloccante del framebuffer */
-uint8_t OLED_Task(void);                                /* invia al massimo una pagina; 1 = inviata    */
-uint8_t OLED_IsBusy(void);                              /* 1 = invio del frame in corso                */
+HAL_StatusTypeDef OLED_Init(void);                              /* HAL_ERROR if the display does not respond */
+void    OLED_StartFrame(void);                                  /* To be called after drawing: starts sending the screen */
+uint8_t OLED_Task(void);                                        /* Sends one page; returns 0 if there is nothing to send */
 
-/* ---------------------------------------------------------------------------
- * Schermate dell'interfaccia
- * ------------------------------------------------------------------------- */
-void UI_Welcome(const char *now, uint8_t rtc_ok);   /* now = "AAAA-MM-GG hh:mm:ss" */
-void UI_Instructions(NG_Hand_t hand, NG_Test_t test);
-void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint8_t seconds_left);
-void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total_ms,
-             const char *cue, float fsr_us, uint16_t faults, uint8_t full);
+/* Screens: they only write to the library RAM buffer, without I2C traffic */
+void UI_Welcome(const char *now);                               /* Start screen with date and time */
+void UI_Instructions(NG_Hand_t hand, NG_Test_t test);           /* Test instructions */
+void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint32_t seconds_left);  /* Countdown */
+/* Test in progress */
+void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total_ms, const char *cue);
+/* Test result */
 void UI_Result(NG_Hand_t hand, NG_Test_t test, const HandMetrics_t *m, uint8_t valid, uint8_t can_retry);
-void UI_HandSwitch(void);
-void UI_Fault(uint16_t cause, uint16_t now);   /* causa dell'annullamento e stato attuale */
-void UI_Report(uint8_t page, const DiagnosticReport_t *rep);    /* page 0 e 1 */
-void UI_VisitInfo(const char *visit_id, const char *start,        /* pagina 3 del report */
-                  uint32_t missed, uint8_t rtc_ok);
+void UI_HandSwitch(void);                                       /* Switch to the left hand */
+void UI_Fault(uint16_t cause, uint16_t now);                    /* Sensor fault */
+void UI_ReportValues(const DiagnosticReport_t *rep);            /* Page 1: DX (right) and SX (left) values */
+void UI_ReportAlerts(const DiagnosticReport_t *rep);            /* Page 2: DX (right) and SX (left) alerts */
 
-#endif /* INC_OLED_UI_H_ */
+#endif                                                          /* INC_OLED_UI_H_ */

@@ -34,9 +34,9 @@ Core/Src/oled_ui.o: ../Core/Src/oled_ui.c ../Core/Inc/oled_ui.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_tim_ex.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h \
- ../Core/Inc/ssd1306.h ../Core/Inc/ssd1306_conf.h \
  ../Core/Inc/neurogrip_dsp.h ../Core/Inc/neurogrip_types.h \
- ../Core/Inc/ssd1306_fonts.h
+ ../Core/Inc/ssd1306.h ../Core/Inc/ssd1306_conf.h \
+ ../Core/Inc/ssd1306_fonts.h ../Core/Inc/ssd1306.h
 ../Core/Inc/oled_ui.h:
 ../Core/Inc/i2c.h:
 ../Core/Inc/main.h:
@@ -74,8 +74,9 @@ Core/Src/oled_ui.o: ../Core/Src/oled_ui.c ../Core/Inc/oled_ui.h \
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_tim_ex.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h:
-../Core/Inc/ssd1306.h:
-../Core/Inc/ssd1306_conf.h:
 ../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/neurogrip_types.h:
+../Core/Inc/ssd1306.h:
+../Core/Inc/ssd1306_conf.h:
 ../Core/Inc/ssd1306_fonts.h:
+../Core/Inc/ssd1306.h:

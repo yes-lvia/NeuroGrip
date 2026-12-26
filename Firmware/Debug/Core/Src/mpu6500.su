@@ -1,8 +1,6 @@
-../Core/Src/mpu6500.c:61:16:bus_is_busy	4	static
-../Core/Src/mpu6500.c:66:26:write_reg	32	static
-../Core/Src/mpu6500.c:74:26:read_regs	32	static
-../Core/Src/mpu6500.c:87:8:MPU6500_Init	24	static
-../Core/Src/mpu6500.c:118:8:MPU6500_ReadAll	48	static
-../Core/Src/mpu6500.c:151:9:MPU6500_GetConsecErrors	4	static
-../Core/Src/mpu6500.c:157:9:MPU6500_GetWhoAmI	4	static
-../Core/Src/mpu6500.c:163:8:MPU6500_Recover	8	static
+../Core/Src/mpu6500.c:41:16:bus_busy	4	static
+../Core/Src/mpu6500.c:46:26:write_reg	32	static
+../Core/Src/mpu6500.c:53:8:MPU6500_Init	32	static
+../Core/Src/mpu6500.c:81:8:MPU6500_ReadAll	64	static
+../Core/Src/mpu6500.c:112:8:MPU6500_Recover	8	static
+../Core/Src/mpu6500.c:122:9:MPU6500_GetWhoAmI	4	static

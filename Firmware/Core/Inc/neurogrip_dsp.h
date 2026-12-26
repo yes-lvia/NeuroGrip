@@ -1,153 +1,104 @@
 /*
  * neurogrip_dsp.h
  *
- *  NeuroGrip - Fase 3
- *  Elaborazione dei pacchetti SensorPacket_t, calcolo dei biomarcatori delle 3 prove,
- *  confronto mano destra / mano sinistra, alert e score orientativo 0-4.
+ *  NeuroGrip - signal filtering, biomarkers of the 3 tests and alerts.
  *
- *  Uso:
- *   1. DSP_Init()                              -> inizializzazione
- *   2. DSP_StartTest(HAND_RIGHT, TEST_REST)   -> avvio di una prova
- *   3. DSP_ProcessPacket(&pkt) a ogni pacchetto della Fase 2, finche' restituisce DSP_DONE
- *   4. ripetere 2-3 per le 3 prove e le 2 mani
- *   5. DSP_BuildReport(&report)
+ *  Processing chain (as seen in class): filtering -> window -> feature extraction -> thresholds.
  *
- *  Il modulo non dipende dalla HAL (verificabile su PC).
+ *  Usage:
+ *   1. DSP_Init()
+ *   2. DSP_StartTest(hand, test)
+ *   3. DSP_ProcessPacket(&pkt) at every sample, until it returns DSP_DONE
+ *   4. after the 3 tests on both hands: DSP_BuildReport(&report)
  *
- *  AVVERTENZA: soglie e score sono valori di partenza da tarare su dati di soggetti sani e
- *  di pazienti. L'output e' orientativo e non equivale a una valutazione MDS-UPDRS.
+ *  WARNING: the thresholds are initial values to be tuned with experimental tests.
+ *  The result is indicative and is not equivalent to an MDS-UPDRS assessment.
  */
 
-#ifndef INC_NEUROGRIP_DSP_H_
-#define INC_NEUROGRIP_DSP_H_
+#ifndef INC_NEUROGRIP_DSP_H_                                    /* Multiple inclusion guard */
+#define INC_NEUROGRIP_DSP_H_                                    /* Marks the file as already included */
 
-#include <stdint.h>
-#include <stddef.h>
-#include "neurogrip_types.h"
+#include <stdint.h>                                             /* Fixed-width integer types */
+#include <stddef.h>                                             /* size_t type */
+#include "neurogrip_types.h"                                    /* SensorPacket_t, fs and Ts */
 
-/* ---------------------------------------------------------------------------
- * Durata delle prove e parametri di elaborazione
- * ------------------------------------------------------------------------- */
-#define DSP_REST_SAMPLES        (10U * NG_FS_HZ)    /* prova 1: 10 s = 2000 campioni */
-#define DSP_PINCH_SAMPLES       (10U * NG_FS_HZ)    /* prova 2: 10 s = 2000 campioni */
-#define DSP_TAP_SAMPLES         (15U * NG_FS_HZ)    /* prova 3: 15 s = 3000 campioni */
-#define DSP_WARMUP_SAMPLES      (NG_FS_HZ / 2U)     /* 0.5 s iniziali esclusi dal calcolo (assestamento filtri) */
-#define DSP_MAX_TAPS            125U                /* 15 s a 8.3 colpi/s                */
-#define DSP_SE_N                3U                  /* colpi mediati per il Sequence Effect */
-#define DSP_PINCH_RELEASE_MS    7000U
-#define DSP_PINCH_REF_MS        1000U
-#define DSP_TAP_STOP_MS         600U
+/* Test duration [samples] */
+#define DSP_REST_SAMPLES        (10U * NG_FS_HZ)                /* Test 1: 10 s */
+#define DSP_PINCH_SAMPLES       (10U * NG_FS_HZ)                /* Test 2: 10 s */
+#define DSP_TAP_SAMPLES         (15U * NG_FS_HZ)                /* Test 3: 15 s */
+#define DSP_SKIP_SAMPLES        (NG_FS_HZ / 2U)                 /* First 0.5 s not analyzed */
 
-/* ---------------------------------------------------------------------------
- * Enum
- * ------------------------------------------------------------------------- */
-typedef enum { HAND_RIGHT = 0, HAND_LEFT = 1 } NG_Hand_t;
+/* Test 2: instants used for both the display cues and the calculations [ms] */
+#define PINCH_SQUEEZE_MS        2000U                           /* "STRINGI" (squeeze) appears */
+#define PINCH_HOLD_MS           4000U                           /* Stable force: start of the analysis */
+#define PINCH_RELEASE_MS        7000U                           /* "RILASCIA" (release) appears */
 
-typedef enum
+/* Test 3: "STOP" appears and the analyzed window ends [ms] */
+#define TAP_STOP_MS             14400U                          /* 14.4 s from the start of the test */
+
+typedef enum { HAND_RIGHT = 0, HAND_LEFT = 1 } NG_Hand_t;       /* Hand under test */
+
+typedef enum { TEST_NONE = 0, TEST_REST, TEST_PINCH, TEST_TAPPING } NG_Test_t;  /* Selected test */
+
+typedef enum { DSP_IDLE = 0, DSP_RUNNING, DSP_DONE } NG_DspState_t;  /* Processing state */
+
+/* The 5 biomarkers of the report */
+typedef enum                                                    /* Biomarker indices in the arrays */
 {
-    TEST_NONE = 0,
-    TEST_REST,              /* prova 1: tremore a riposo       */
-    TEST_PINCH,             /* prova 2: pinza e rilascio       */
-    TEST_TAPPING            /* prova 3: finger tapping         */
-} NG_Test_t;
+    BIO_TREMOR = 0,                                             /* Test 1: RMS of the 4-6 Hz acceleration [g] */
+    BIO_INSTAB,                                                 /* Test 2: RMS of the 4-8 Hz force, % of the mean force */
+    BIO_RELEASE,                                                /* Test 2: release time from 90% to 10% [ms] */
+    BIO_TAP_FREQ,                                               /* Test 3: taps per second [Hz] */
+    BIO_TAP_DECR,                                               /* Test 3: decrease between the first and last 3 taps [%] */
+    N_BIO                                                       /* Number of biomarkers */
+} NG_Bio_t;
 
-typedef enum { DSP_IDLE = 0, DSP_RUNNING, DSP_DONE } NG_DspState_t;
-
-/* Bitmask degli alert clinici */
-typedef enum
+/* Results of one hand */
+typedef struct                                                  /* Metrics of one hand */
 {
-    ALERT_NONE           = 0x0000U,
-    ALERT_REST_TREMOR    = 0x0001U,  /* tremore a riposo nella banda 4-6 Hz               */
-    ALERT_SLOW_RELEASE   = 0x0002U,  /* latenza di rilascio sopra soglia                  */
-    ALERT_ISO_INSTAB     = 0x0004U,  /* instabilita' isometrica sopra soglia              */
-    ALERT_TAP_DECREMENT  = 0x0008U,  /* Sequence Effect (ampiezza o velocita') sopra soglia */
-    ALERT_TAP_SLOW       = 0x0010U,  /* frequenza di tapping sotto soglia                 */
-    ALERT_ASYMMETRY      = 0x0020U,  /* asimmetria DX/SX marcata                          */
-    ALERT_INCOMPLETE     = 0x0040U   /* prova mancante o non valida                       */
-} NG_Alert_t;
+    float    value[N_BIO];                                      /* Measured value of each biomarker */
+    uint8_t  valid[N_BIO];                                      /* 1 = valid measurement */
+    uint8_t  alert[N_BIO];                                      /* 1 = valid measurement beyond the threshold */
 
-/* ---------------------------------------------------------------------------
- * Risultati di una mano
- * ------------------------------------------------------------------------- */
-typedef struct
-{
-    /* Prova 1: tremore a riposo */
-    uint8_t  rest_valid;
-    float    rest_relaxed_frac;     /* frazione di campioni con FSR < soglia      */
-    float    tremor_rms_g;          /* biomarcatore 1: RMS accelerazione 4-6 Hz [g] */
-    float    tremor_freq_hz;        /* frequenza dominante (zero-crossing) [Hz]    */
-
-    /* Prova 2: pinza isometrica e rilascio */
-    uint8_t  pinch_valid;
-    float    pinch_peak_us;         /* picco della forza filtrata [uS]                  */
-    float    instab_pct;            /* biomarcatore 2: RMS FSR 4-8 Hz in % del picco [%] */
-    float    release_ms;            /* biomarcatore 3: tempo 90% -> 10% [ms]            */
-
-    /* Prova 3: finger tapping */
-    uint8_t  tap_valid;
-    uint16_t tap_count;
-    float    tap_freq_hz;           /* biomarcatore 4a: frequenza media dei colpi [Hz]     */
-    float    se_amp_pct;            /* biomarcatore 4b: decremento di ampiezza (FSR) [%]   */
-    float    se_vel_pct;            /* biomarcatore 4c: decremento di velocita' (gyro) [%] */
-
-    uint16_t alert_flags;           /* NG_Alert_t riferiti a questa mano */
-    uint8_t  score;                 /* score orientativo 0-4             */
-    uint8_t  score_valid;
+    /* Details shown in the result of the single test */
+    float    relaxed_pct;                                       /* Test 1: % of time without pressure on the FSR */
+    float    tremor_freq_hz;                                    /* Test 1: oscillation frequency */
+    float    pinch_force_us;                                    /* Test 2: mean force while holding [uS] */
+    uint16_t tap_count;                                         /* Test 3: detected taps */
+    float    decr_force_pct;                                    /* Test 3: decrease of the force peak (FSR) */
+    float    decr_speed_pct;                                    /* Test 3: decrease of the speed (gyroscope) */
 } HandMetrics_t;
 
-/* ---------------------------------------------------------------------------
- * Report bilaterale
- * Indice di asimmetria: AI = 100 * (DX - SX) / (DX + SX)   [-100, +100]
- *   AI > 0 -> valore maggiore a destra. Per i decrementi percentuali (Sequence Effect)
- *   si usa la differenza DX - SX in punti percentuali.
- * ------------------------------------------------------------------------- */
-typedef struct
+typedef struct                                                  /* Final report of both hands */
 {
-    HandMetrics_t hand[2];          /* [HAND_RIGHT], [HAND_LEFT] */
-
-    float ai_tremor_pct;
-    float ai_instab_pct;
-    float ai_release_pct;
-    float ai_tap_freq_pct;
-    float diff_se_amp_pp;
-    float diff_se_vel_pp;
-
-    uint16_t alert_flags;           /* OR degli alert delle due mani + ALERT_ASYMMETRY */
-    uint8_t  score_global;          /* massimo tra gli score delle due mani            */
+    HandMetrics_t hand[2];                                      /* [HAND_RIGHT], [HAND_LEFT] */
+    uint8_t       asymmetry;                                    /* 1 = marked difference between the two hands */
 } DiagnosticReport_t;
 
-/* ---------------------------------------------------------------------------
- * Uscite istantanee dei filtri (per CSV e grafici)
- * ------------------------------------------------------------------------- */
-typedef struct
+/* Filter outputs for the last sample (display and CSV) */
+typedef struct                                                  /* Filtered signals of the last sample */
 {
-    float fsr_v;            /* ingresso FSR [V]                     */
-    float fsr_lp;           /* FSR LP 15 Hz [uS]                    */
-    float fsr_bp;           /* FSR BP 4-8 Hz [uS]                   */
-    float acc_mag;          /* modulo accelerazione [g]             */
-    float acc_axis_bp[3];
-    float acc_bp;           /* modulo accelerazione BP 4-6 Hz [g]   */
-    float gyro_lp[3];       /* giroscopio LP 10 Hz [deg/s]          */
-    float gyro_mag;         /* modulo del giroscopio filtrato [deg/s] */
-    uint8_t fsr_valid;      /* 0 = campione FSR con fault (uscita mantenuta) */
-    uint8_t imu_valid;      /* 0 = campione IMU con fault (uscita mantenuta) */
+    float   fsr_v;                                              /* FSR voltage [V] */
+    float   fsr_lp;                                             /* Force, low-pass 15 Hz [uS] */
+    float   fsr_bp;                                             /* Force, band-pass 4-8 Hz [uS] */
+    float   acc_mag;                                            /* Acceleration magnitude [g] */
+    float   acc_axis_bp[3];                                     /* Acceleration per axis, 4-6 Hz [g] */
+    float   acc_bp;                                             /* Magnitude of the 4-6 Hz acceleration [g] */
+    float   gyro_mag;                                           /* Magnitude of the 0.5-10 Hz gyroscope signal [deg/s] */
 } DSP_Outputs_t;
 
-/* ---------------------------------------------------------------------------
- * API
- * ------------------------------------------------------------------------- */
-void                 DSP_Init(void);
-uint8_t              DSP_StartTest(NG_Hand_t hand, NG_Test_t test);
-void                 DSP_AbortTest(void);       /* Fase 4: annulla la prova in corso senza calcolare metriche */
-NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);
-NG_DspState_t        DSP_GetState(void);
-const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand);
-const DSP_Outputs_t *DSP_GetOutputs(void);
-void                 DSP_BuildReport(DiagnosticReport_t *rep);
+void                 DSP_Init(void);                            /* Clears results and filters */
+void                 DSP_StartTest(NG_Hand_t hand, NG_Test_t test);  /* Starts a test */
+void                 DSP_AbortTest(void);                       /* Stops the test without computing the results */
+NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);  /* Processes one sample */
+NG_DspState_t        DSP_GetState(void);                        /* Current processing state */
+uint32_t             DSP_GetInvalidSamples(void);               /* Lost or faulty samples in the last test */
+const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand);        /* Results of the selected hand */
+const DSP_Outputs_t *DSP_GetOutputs(void);                      /* Latest filter outputs */
+void                 DSP_BuildReport(DiagnosticReport_t *rep);  /* Fills in the final report */
 
-/* CSV: intestazione e riga con segnali grezzi e filtrati dell'ultimo pacchetto elaborato.
- * Restituiscono il numero di caratteri scritti (come snprintf). */
-int DSP_FormatCsvHeader(char *buf, size_t len);
-int DSP_FormatCsvLine(char *buf, size_t len, const SensorPacket_t *pkt);
+/* CSV header and row of the last sample. They return the number of characters written. */
+int DSP_FormatCsvHeader(char *buf, size_t len);                 /* Writes the CSV header into buf */
+int DSP_FormatCsvLine(char *buf, size_t len, const SensorPacket_t *pkt);  /* Writes a CSV row into buf */
 
-#endif /* INC_NEUROGRIP_DSP_H_ */
+#endif                                                          /* INC_NEUROGRIP_DSP_H_ */

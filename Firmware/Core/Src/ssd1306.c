@@ -176,11 +176,11 @@ void ssd1306_Fill(SSD1306_COLOR color) {
     memset(SSD1306_Buffer, (color == Black) ? 0x00 : 0xFF, sizeof(SSD1306_Buffer));
 }
 
-void ssd1306_UpdatePage(uint8_t page) {
+void ssd1306_UpdatePage(uint8_t page) {                         /* Send one page (8 rows) of the buffer */
     ssd1306_WriteCommand(0xB0 + page); // Set the current RAM page address.
-    ssd1306_WriteCommand(0x00 + SSD1306_X_OFFSET_LOWER);
-    ssd1306_WriteCommand(0x10 + SSD1306_X_OFFSET_UPPER);
-    ssd1306_WriteData(&SSD1306_Buffer[SSD1306_WIDTH*page],SSD1306_WIDTH);
+    ssd1306_WriteCommand(0x00 + SSD1306_X_OFFSET_LOWER);        /* Set the low nibble of the start column */
+    ssd1306_WriteCommand(0x10 + SSD1306_X_OFFSET_UPPER);        /* Set the high nibble of the start column */
+    ssd1306_WriteData(&SSD1306_Buffer[SSD1306_WIDTH*page],SSD1306_WIDTH);  /* Send the 128 bytes of the page */
 }
 
 /* Write the screenbuffer with changed to the screen */
