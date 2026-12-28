@@ -9,15 +9,15 @@
  *           -> HAND_SWITCH
  *           -> [INSTR -> READY -> RUN -> RESULT] x 3 tests, left hand
  *           -> REPORT
- *   RUN -> FAULT if a sensor fails during the test; from FAULT the test is repeated.
+ *   RUN -> FAULT if a sensor used by the test fails; from FAULT the test is repeated.
  */
 
-#ifndef INC_TEST_FSM_H_                                         /* Multiple inclusion guard */
-#define INC_TEST_FSM_H_                                         /* Marks the file as already included */
+#ifndef INC_TEST_FSM_H_
+#define INC_TEST_FSM_H_
 
-#include <stdint.h>                                             /* Fixed-width integer types */
+#include <stdint.h>
 
-typedef enum                                                    /* Visit states */
+typedef enum
 {
     FSM_WELCOME = 0,                                            /* Start screen with date and time */
     FSM_INSTR,                                                  /* Test instructions */
@@ -34,4 +34,4 @@ void        FSM_Update(void);                                   /* To be called 
 void        FSM_Draw(void);                                     /* Redraws the screen, if needed */
 FSM_State_t FSM_GetState(void);                                 /* Returns the current state */
 
-#endif                                                          /* INC_TEST_FSM_H_ */
+#endif  /* INC_TEST_FSM_H_ */

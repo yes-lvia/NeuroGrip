@@ -22,12 +22,15 @@
 "./Core/Src/usart.o"
 "./Core/Src/visit_log.o"
 "./Core/Startup/startup_stm32g474retx.o"
+<<<<<<< Updated upstream
 "./Drivers/CMSIS/DSP/Source/arm_biquad_cascade_df2T_f32.o"
 "./Drivers/CMSIS/DSP/Source/arm_biquad_cascade_df2T_init_f32.o"
 "./Drivers/CMSIS/DSP/Source/arm_max_f32.o"
 "./Drivers/CMSIS/DSP/Source/arm_mean_f32.o"
 "./Drivers/CMSIS/DSP/Source/arm_min_f32.o"
 "./Drivers/CMSIS/DSP/Source/arm_rms_f32.o"
+=======
+>>>>>>> Stashed changes
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc_ex.o"
@@ -49,6 +52,4 @@
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_tim_ex.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_uart.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_uart_ex.o"
-"./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_usart.o"
-"./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_usart_ex.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_ll_adc.o"

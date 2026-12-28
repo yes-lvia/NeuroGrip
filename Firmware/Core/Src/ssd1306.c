@@ -1,3 +1,10 @@
+/*
+ * SSD1306 library: https://github.com/afiskon/stm32-ssd1306 (license: Core/LICENSE_stm32-ssd1306.txt)
+ *
+ * Changes for NeuroGrip: I2C timeout SSD1306_I2C_TIMEOUT instead of HAL_MAX_DELAY; new function
+ * ssd1306_UpdatePage(), extracted from ssd1306_UpdateScreen(), to send one page at a time.
+ */
+
 #include "ssd1306.h"
 #include <math.h>
 #include <stdlib.h>
@@ -176,11 +183,14 @@ void ssd1306_Fill(SSD1306_COLOR color) {
     memset(SSD1306_Buffer, (color == Black) ? 0x00 : 0xFF, sizeof(SSD1306_Buffer));
 }
 
-void ssd1306_UpdatePage(uint8_t page) {                         /* Send one page (8 rows) of the buffer */
+/* Send one page (8 rows) of the screenbuffer.
+ * In horizontal addressing mode the display moves to the next page by itself: the pages must
+ * always be sent in order, from 0 to the last one. */
+void ssd1306_UpdatePage(uint8_t page) {
     ssd1306_WriteCommand(0xB0 + page); // Set the current RAM page address.
-    ssd1306_WriteCommand(0x00 + SSD1306_X_OFFSET_LOWER);        /* Set the low nibble of the start column */
-    ssd1306_WriteCommand(0x10 + SSD1306_X_OFFSET_UPPER);        /* Set the high nibble of the start column */
-    ssd1306_WriteData(&SSD1306_Buffer[SSD1306_WIDTH*page],SSD1306_WIDTH);  /* Send the 128 bytes of the page */
+    ssd1306_WriteCommand(0x00 + SSD1306_X_OFFSET_LOWER);
+    ssd1306_WriteCommand(0x10 + SSD1306_X_OFFSET_UPPER);
+    ssd1306_WriteData(&SSD1306_Buffer[SSD1306_WIDTH*page],SSD1306_WIDTH);
 }
 
 /* Write the screenbuffer with changed to the screen */

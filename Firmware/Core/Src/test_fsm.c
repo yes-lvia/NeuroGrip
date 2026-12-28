@@ -6,14 +6,14 @@
  *  All times are counted in 5 ms samples, so they derive from TIM6.
  */
 
-#include <stdio.h>                                              /* printf */
-#include "main.h"                                               /* HAL and GPIO functions */
-#include "test_fsm.h"                                           /* Module interface */
-#include "acq_sync.h"                                           /* Faults and expected contact */
-#include "neurogrip_dsp.h"                                      /* Tests and biomarkers */
-#include "oled_ui.h"                                            /* Display screens */
-#include "visit_log.h"                                          /* Events with date and time */
-#include "button.h"                                             /* Button with debounce */
+#include <stdio.h>
+#include "main.h"
+#include "test_fsm.h"
+#include "acq_sync.h"
+#include "neurogrip_dsp.h"
+#include "oled_ui.h"
+#include "visit_log.h"
+#include "button.h"
 
 /* Times in samples */
 #define SAMPLES(ms)         ((ms) / NG_TS_MS)                   /* Conversion from ms to samples */
@@ -47,187 +47,188 @@ static uint32_t    press_time;                                  /* Press duratio
  * ------------------------------------------------------------------------- */
 
 /* Short press: detected on release. Long press: detected as soon as 1.5 s have elapsed. */
-static BtnEvent_t button_event(void)                            /* Button event detection */
+static BtnEvent_t button_event(void)
 {
-    BtnEvent_t event = BTN_NONE;                                /* No initial event */
+    BtnEvent_t event = BTN_NONE;
 
-    if (read_button(&button) == GPIO_PIN_SET)                   /* Button pressed */
+    if (read_button(&button) == GPIO_PIN_SET)
     {
-        press_time++;                                           /* Increments the duration */
-        if (press_time == LONG_PRESS)                           /* 1.5 s reached */
-            event = BTN_LONG;                                   /* Long press */
+        press_time++;
+        if (press_time == LONG_PRESS)
+            event = BTN_LONG;
     }
-    else                                                        /* Button released */
+    else
     {
-        if ((press_time > 0U) && (press_time < LONG_PRESS))     /* Press shorter than 1.5 s */
-            event = BTN_SHORT;                                  /* Short press */
-        press_time = 0;                                         /* Clears the duration */
+        if ((press_time > 0U) && (press_time < LONG_PRESS))
+            event = BTN_SHORT;
+        press_time = 0;
     }
-    return event;                                               /* Returns the event */
+    return event;
 }
 
-static void enter(FSM_State_t new_state)                        /* Transition to a new state */
+/* Transition to a new state */
+static void enter(FSM_State_t new_state)
 {
-    state  = new_state;                                         /* Sets the state */
-    ticks  = 0;                                                 /* Clears the time in the state */
-    redraw = 1;                                                 /* Requests a screen redraw */
+    state  = new_state;
+    ticks  = 0;
+    redraw = 1;
 }
 
 /* Restores the initial situation */
-static void reset_visit(void)                                   /* Visit reset */
+static void reset_visit(void)
 {
-    DSP_Init();                                                 /* Clears results and filters */
-    AcqSync_SetFsrContactExpected(0);                           /* Contact on the FSR not required */
-    hand = HAND_RIGHT;                                          /* Starts from the right hand */
-    test = TEST_REST;                                           /* Starts from test 1 */
-    attempts = 0;                                               /* Clears the attempts */
-    report_page = 0;                                            /* First report page */
-    enter(FSM_WELCOME);                                         /* Back to the start screen */
+    DSP_Init();
+    AcqSync_SetFsrContactExpected(0);
+    hand = HAND_RIGHT;
+    test = TEST_REST;
+    attempts = 0;
+    report_page = 0;
+    enter(FSM_WELCOME);
 }
 
-static uint32_t test_duration(void)                             /* Duration of the current test */
+/* Duration of the current test */
+static uint32_t test_duration(void)
 {
-    if (test == TEST_REST)                                      /* Test 1: rest */
-        return DSP_REST_SAMPLES;                                /* 10 s */
-    if (test == TEST_PINCH)                                     /* Test 2: pinch */
-        return DSP_PINCH_SAMPLES;                               /* 10 s */
+    if (test == TEST_REST)
+        return DSP_REST_SAMPLES;
+    if (test == TEST_PINCH)
+        return DSP_PINCH_SAMPLES;
     return DSP_TAP_SAMPLES;                                     /* Test 3: 15 s */
 }
 
-static uint8_t test_valid(const HandMetrics_t *m)               /* Validity of the current test */
+/* Validity of the current test */
+static uint8_t test_valid(const HandMetrics_t *m)
 {
-    if (test == TEST_REST)                                      /* Test 1: rest */
-        return m->valid[BIO_TREMOR];                            /* Valid tremor */
-    if (test == TEST_PINCH)                                     /* Test 2: pinch */
-        return m->valid[BIO_INSTAB] && m->valid[BIO_RELEASE];   /* Valid instability and release */
-    return m->valid[BIO_TAP_FREQ];                              /* Valid tapping frequency */
+    if (test == TEST_REST)
+        return m->valid[BIO_TREMOR];
+    if (test == TEST_PINCH)
+        return m->valid[BIO_INSTAB] && m->valid[BIO_RELEASE];
+    return m->valid[BIO_TAP_FREQ];
 }
 
 /* Test results over the UART (recorded by the PC) */
-static void print_result(const HandMetrics_t *m)                /* Sends the result over the UART */
+static void print_result(const HandMetrics_t *m)
 {
-    /* Hand, test, validity */
-    printf("# %s P%u valida=%u campioni_non_validi=%lu ", (hand == HAND_RIGHT) ? "DX" : "SX",
-           (unsigned)test, (unsigned)last_valid, (unsigned long)DSP_GetInvalidSamples());  /* Invalid samples */
+    printf("# %s T%u valid=%u invalid_samples=%lu ", (hand == HAND_RIGHT) ? "RH" : "LH",
+           (unsigned)test, (unsigned)last_valid, (unsigned long)DSP_GetInvalidSamples());
 
-    if (test == TEST_REST)                                      /* Test 1: rest */
-        printf("rilassata=%.0f%% tremore=%.4f g f=%.2f Hz\r\n", (double)m->relaxed_pct,  /* Relaxed time */
-               (double)m->value[BIO_TREMOR], (double)m->tremor_freq_hz);  /* Tremor amplitude and frequency */
-    else if (test == TEST_PINCH)                                /* Test 2: pinch */
-        printf("forza=%.0f uS instab=%.2f%% rilascio=%.0f ms\r\n", (double)m->pinch_force_us,  /* Mean force */
-               (double)m->value[BIO_INSTAB], (double)m->value[BIO_RELEASE]);  /* Instability and release time */
+    if (test == TEST_REST)
+        printf("relaxed=%.0f%% tremor=%.4f g f=%.2f Hz\r\n", (double)m->relaxed_pct,
+               (double)m->value[BIO_TREMOR], (double)m->tremor_freq_hz);
+    else if (test == TEST_PINCH)
+        printf("force=%.0f uS instab=%.2f%% release=%.0f ms\r\n", (double)m->pinch_force_us,
+               (double)m->value[BIO_INSTAB], (double)m->value[BIO_RELEASE]);
     else                                                        /* Test 3: tapping */
-        /* Number of taps */
-        printf("colpi=%u f=%.2f Hz calo_forza=%.1f%% calo_velocita=%.1f%%\r\n", (unsigned)m->tap_count,
-               /* Frequency and decrements */
+        printf("taps=%u f=%.2f Hz force_decr=%.1f%% speed_decr=%.1f%%\r\n", (unsigned)m->tap_count,
                (double)m->value[BIO_TAP_FREQ], (double)m->decr_force_pct, (double)m->decr_speed_pct);
 }
 
 /* Report over the UART: "value/alert" of right and left hand for each biomarker (-- if invalid) */
-static void print_report(void)                                  /* Sends the report over the UART */
+static void print_report(void)
 {
     /* Names in NG_Bio_t order */
-    static const char *name[N_BIO] = { "tremore_g", "instab_pct", "rilascio_ms", "tapping_hz", "decremento_pct" };
+    static const char *name[N_BIO] = { "tremor_g", "instab_pct", "release_ms", "tapping_hz", "decrement_pct" };
 
-    printf("# REPORT visita=%s\r\n", VisitLog_GetVisitId());    /* Visit identifier */
-    for (uint8_t i = 0; i < N_BIO; i++)                         /* For each biomarker */
+    printf("# REPORT visit=%s\r\n", VisitLog_GetVisitId());
+    for (uint8_t i = 0; i < N_BIO; i++)
     {
-        printf("# REPORT %s", name[i]);                         /* Biomarker name */
-        for (uint8_t h = 0; h < 2U; h++)                        /* Right hand, then left hand */
+        printf("# REPORT %s", name[i]);
+        for (uint8_t h = 0; h < 2U; h++)
         {
-            if (report.hand[h].valid[i])                        /* Valid measurement */
-                /* Value and alert */
+            if (report.hand[h].valid[i])
                 printf(" %.3f/%u", (double)report.hand[h].value[i], (unsigned)report.hand[h].alert[i]);
-            else                                                /* Invalid measurement */
-                printf(" --");                                  /* No value */
+            else
+                printf(" --");
         }
-        printf("\r\n");                                         /* End of the row */
+        printf("\r\n");
     }
-    printf("# REPORT asimmetria=%u\r\n", (unsigned)report.asymmetry);  /* Result of the right/left comparison */
+    printf("# REPORT asymmetry=%u\r\n", (unsigned)report.asymmetry);
 }
 
 /* Moves to the next test, to the left hand or to the report */
-static void next_test(void)                                     /* Transition to the next test */
+static void next_test(void)
 {
-    attempts = 0;                                               /* Clears the attempts */
+    attempts = 0;
 
-    if (test != TEST_TAPPING)                                   /* Tests remaining for this hand */
+    if (test != TEST_TAPPING)
     {
-        test = (test == TEST_REST) ? TEST_PINCH : TEST_TAPPING;  /* Selects the next test */
-        enter(FSM_INSTR);                                       /* Shows the instructions */
+        test = (test == TEST_REST) ? TEST_PINCH : TEST_TAPPING;
+        enter(FSM_INSTR);
     }
-    else if (hand == HAND_RIGHT)                                /* Right hand completed */
+    else if (hand == HAND_RIGHT)
     {
-        hand = HAND_LEFT;                                       /* Moves to the left hand */
-        test = TEST_REST;                                       /* Restarts from test 1 */
-        enter(FSM_HAND_SWITCH);                                 /* Shows the hand switch */
+        hand = HAND_LEFT;
+        test = TEST_REST;
+        enter(FSM_HAND_SWITCH);
     }
     else                                                        /* Visit completed */
     {
-        DSP_BuildReport(&report);                               /* Computes the report */
-        print_report();                                         /* Sends the report to the PC */
-        VisitLog_Event("VISIT_END", -1, 0);                     /* Records the end of the visit */
-        report_page = 0;                                        /* First report page */
-        enter(FSM_REPORT);                                      /* Shows the report */
+        DSP_BuildReport(&report);
+        print_report();
+        VisitLog_Event("VISIT_END", -1, 0);
+        report_page = 0;
+        enter(FSM_REPORT);
     }
 }
 
 /* Test in progress: patient cue, faults, end of the test */
-static void run_test(void)                                      /* Management of the current test */
+static void run_test(void)
 {
-    uint32_t ms     = ticks * NG_TS_MS;                         /* Elapsed time [ms] */
-    uint16_t faults = AcqSync_GetActiveFaults() & (FAULT_MASK_FSR | FAULT_MASK_IMU);  /* FSR and IMU faults */
+    uint32_t ms     = ticks * NG_TS_MS;
+    uint16_t faults = AcqSync_GetActiveFaults();
 
-    /* 1. Sensor fault: test cancelled */
-    if (faults != FAULT_NONE)                                   /* At least one active fault */
+    /* 1. Fault of a sensor used by the test: test cancelled. Test 2 only uses the FSR. */
+    if (test == TEST_PINCH)
+        faults &= FAULT_MASK_FSR;
+    if (faults != FAULT_NONE)
     {
-        DSP_AbortTest();                                        /* Stops the processing */
-        AcqSync_SetFsrContactExpected(0);                       /* Contact on the FSR not required */
-        fault_cause = faults;                                   /* Stores the cause */
-        VisitLog_Event("TEST_ABORT", (int8_t)hand, (uint8_t)test);  /* Records the cancellation */
-        enter(FSM_FAULT);                                       /* Shows the error */
-        return;                                                 /* Ends the test management */
+        DSP_AbortTest();
+        AcqSync_SetFsrContactExpected(0);
+        fault_cause = faults;
+        VisitLog_Event("TEST_ABORT", (int8_t)hand, (uint8_t)test);
+        enter(FSM_FAULT);
+        return;
     }
 
     /* 2. Cue to be shown */
-    if (test == TEST_REST)                                      /* Test 1: rest */
+    if (test == TEST_REST)
     {
-        cue = "MANO FERMA";                                     /* Keep the hand still */
+        cue = "HOLD STILL";                                     /* Hand at rest for the whole test */
     }
-    else if (test == TEST_PINCH)                                /* Test 2: pinch */
+    else if (test == TEST_PINCH)
     {
-        if (ms < PINCH_SQUEEZE_MS)                              /* First 2 s */
-            cue = "PREPARATI";                                  /* Get ready */
-        else if (ms < PINCH_RELEASE_MS)                         /* From 2 s to 7 s */
-            cue = "STRINGI";                                    /* Squeeze and hold */
-        else                                                    /* After 7 s */
-            cue = "RILASCIA";                                   /* Open the hand */
+        if (ms < PINCH_SQUEEZE_MS)
+            cue = "GET READY";                                  /* First 2 s: finger on the FSR, no pressure */
+        else if (ms < PINCH_RELEASE_MS)
+            cue = "SQUEEZE";                                    /* From 2 s to 7 s: pinch and hold */
+        else
+            cue = "RELEASE";                                    /* From 7 s: open the hand */
         /* Contact expected only during the pinch */
         AcqSync_SetFsrContactExpected((ms >= PINCH_SQUEEZE_MS) && (ms < PINCH_RELEASE_MS));
     }
     else                                                        /* Test 3: tapping */
     {
-        if (ms < 600U)                                          /* First 0.6 s */
-            cue = "VIA!";                                       /* Start signal */
-        else if (ms < TAP_STOP_MS)                              /* Up to 14.4 s */
+        if (ms < 600U)
+            cue = "GO!";                                        /* Start signal */
+        else if (ms < TAP_STOP_MS)
             cue = "TAPPING";                                    /* Tapping in progress */
-        else                                                    /* Last 0.6 s */
+        else
             cue = "STOP";                                       /* Stop signal */
     }
 
-    if ((ticks % SCREEN_REFRESH) == 0U)                         /* Every 100 ms */
-        redraw = 1;                                             /* Requests a display refresh */
+    if ((ticks % SCREEN_REFRESH) == 0U)
+        redraw = 1;
 
     /* 3. End of the test: the biomarkers are ready */
-    if (DSP_GetState() == DSP_DONE)                             /* Processing finished */
+    if (DSP_GetState() == DSP_DONE)
     {
-        const HandMetrics_t *m = DSP_GetHandMetrics(hand);      /* Results of the hand under test */
+        const HandMetrics_t *m = DSP_GetHandMetrics(hand);
 
-        attempts++;                                             /* Counts the attempt */
-        last_valid = test_valid(m);                             /* Checks the validity */
-        VisitLog_Event("TEST_END", (int8_t)hand, (uint8_t)test);  /* Records the end of the test */
-        print_result(m);                                        /* Sends the result to the PC */
-        enter(FSM_RESULT);                                      /* Shows the result */
+        attempts++;
+        last_valid = test_valid(m);
+        VisitLog_Event("TEST_END", (int8_t)hand, (uint8_t)test);
+        print_result(m);
+        enter(FSM_RESULT);
     }
 }
 
@@ -236,140 +237,138 @@ static void run_test(void)                                      /* Management of
  * API
  * ------------------------------------------------------------------------- */
 
-void FSM_Init(void)                                             /* Module initialization */
+void FSM_Init(void)
 {
     button_init(&button, GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);   /* B1 on PC13, initially not pressed */
-    reset_visit();                                              /* Sets the initial situation */
+    reset_visit();
 }
 
-FSM_State_t FSM_GetState(void)                                  /* State getter */
+FSM_State_t FSM_GetState(void)
 {
-    return state;                                               /* Returns the state */
+    return state;
 }
 
-void FSM_Update(void)                                           /* Update at every sample */
+void FSM_Update(void)
 {
-    BtnEvent_t event = button_event();                          /* Reads the button event */
+    BtnEvent_t event = button_event();
 
-    ticks++;                                                    /* Increments the time in the state */
+    ticks++;
 
-    if (event == BTN_LONG)                                      /* Long press */
+    if (event == BTN_LONG)
     {
-        VisitLog_Event("RESET", -1, 0);                         /* Records the cancellation */
-        reset_visit();                                          /* Resets the visit */
-        return;                                                 /* Ends the update */
+        VisitLog_Event("RESET", -1, 0);
+        reset_visit();
+        return;
     }
 
-    switch (state)                                              /* Action depending on the state */
+    switch (state)
     {
-        case FSM_WELCOME:                                       /* Start screen */
-            if ((ticks % ONE_SECOND) == 0U)                     /* Every second */
+        case FSM_WELCOME:
+            if ((ticks % ONE_SECOND) == 0U)
                 redraw = 1;                                     /* Refreshes the clock */
-            if (event == BTN_SHORT)                             /* Short press */
+            if (event == BTN_SHORT)
             {
-                VisitLog_NewVisit();                            /* Creates the visit identifier */
-                VisitLog_Event("VISIT_START", -1, 0);           /* Records the start of the visit */
-                enter(FSM_INSTR);                               /* Shows the instructions */
+                VisitLog_NewVisit();
+                VisitLog_Event("VISIT_START", -1, 0);
+                enter(FSM_INSTR);
             }
-            break;                                              /* End of the state */
+            break;
 
-        case FSM_INSTR:                                         /* Instructions */
-            if (event == BTN_SHORT)                             /* Short press */
-                enter(FSM_READY);                               /* Starts the countdown */
-            break;                                              /* End of the state */
+        case FSM_INSTR:
+            if (event == BTN_SHORT)
+                enter(FSM_READY);
+            break;
 
-        case FSM_READY:                                         /* Countdown */
-            if ((ticks % ONE_SECOND) == 0U)                     /* Every second */
+        case FSM_READY:
+            if ((ticks % ONE_SECOND) == 0U)
                 redraw = 1;                                     /* Refreshes the countdown */
-            if (ticks >= READY_TIME)                            /* 3 s elapsed */
+            if (ticks >= READY_TIME)
             {
                 /* Event sent before the start: the DS1307 reading does not fall within the test */
-                VisitLog_Event("TEST_START", (int8_t)hand, (uint8_t)test);  /* Records the start of the test */
-                DSP_StartTest(hand, test);                      /* Starts the processing */
-                cue = "";                                       /* No initial cue */
-                enter(FSM_RUN);                                 /* Moves to the running test */
+                VisitLog_Event("TEST_START", (int8_t)hand, (uint8_t)test);
+                DSP_StartTest(hand, test);
+                cue = "";
+                enter(FSM_RUN);
             }
-            break;                                              /* End of the state */
+            break;
 
-        case FSM_RUN:                                           /* Test in progress */
-            run_test();                                         /* Handles cues, faults and end of the test */
-            break;                                              /* End of the state */
+        case FSM_RUN:
+            run_test();
+            break;
 
-        case FSM_RESULT:                                        /* Test result */
-            if (event == BTN_SHORT)                             /* Short press */
+        case FSM_RESULT:
+            if (event == BTN_SHORT)
             {
-                if (last_valid || (attempts >= MAX_ATTEMPTS))   /* Valid test or no attempts left */
-                    next_test();                                /* Moves to the next test */
-                else                                            /* Invalid test */
+                if (last_valid || (attempts >= MAX_ATTEMPTS))
+                    next_test();
+                else
                     enter(FSM_INSTR);                           /* Repeats the same test */
             }
-            break;                                              /* End of the state */
+            break;
 
-        case FSM_HAND_SWITCH:                                   /* Hand switch */
-            if (event == BTN_SHORT)                             /* Short press */
-                enter(FSM_INSTR);                               /* Shows the instructions */
-            break;                                              /* End of the state */
+        case FSM_HAND_SWITCH:
+            if (event == BTN_SHORT)
+                enter(FSM_INSTR);
+            break;
 
-        case FSM_REPORT:                                        /* Final report */
-            if (event == BTN_SHORT)                             /* Short press */
+        case FSM_REPORT:
+            if (event == BTN_SHORT)
             {
-                report_page = !report_page;                     /* Toggles between the 2 pages */
-                redraw = 1;                                     /* Requests the page redraw */
+                report_page = !report_page;
+                redraw = 1;
             }
-            break;                                              /* End of the state */
+            break;
 
-        case FSM_FAULT:                                         /* Sensor fault */
-            if ((ticks % ONE_SECOND) == 0U)                     /* Every second */
+        case FSM_FAULT:
+            if ((ticks % ONE_SECOND) == 0U)
                 redraw = 1;                                     /* Shows when the fault is cleared */
             /* Short press and fault cleared */
             if ((event == BTN_SHORT) && (AcqSync_GetActiveFaults() == FAULT_NONE))
-                enter(FSM_INSTR);                               /* Repeats the test */
-            break;                                              /* End of the state */
+                enter(FSM_INSTR);
+            break;
     }
 }
 
-void FSM_Draw(void)                                             /* Screen drawing */
+void FSM_Draw(void)
 {
-    if (!redraw)                                                /* No change to show */
-        return;                                                 /* Returns without drawing */
+    if (!redraw)
+        return;
 
-    switch (state)                                              /* Screen depending on the state */
+    switch (state)
     {
-        case FSM_WELCOME:                                       /* Start screen */
+        case FSM_WELCOME:
         {
-            char now[VLOG_TIME_LEN];                            /* Date and time text */
-            VisitLog_Now(now);                                  /* Reads the clock */
-            UI_Welcome(now);                                    /* Draws the start screen */
-            break;                                              /* End of the case */
+            char now[VLOG_TIME_LEN];
+            VisitLog_Now(now);
+            UI_Welcome(now);
+            break;
         }
-        case FSM_INSTR:                                         /* Instructions */
-            UI_Instructions(hand, test);                        /* Draws the instructions */
-            break;                                              /* End of the case */
-        case FSM_READY:                                         /* Countdown */
-            UI_Ready(hand, test, 3U - ticks / ONE_SECOND);      /* Draws the remaining seconds */
-            break;                                              /* End of the case */
-        case FSM_RUN:                                           /* Test in progress */
-            /* Draws time, cue and signal */
+        case FSM_INSTR:
+            UI_Instructions(hand, test);
+            break;
+        case FSM_READY:
+            UI_Ready(hand, test, 3U - ticks / ONE_SECOND);
+            break;
+        case FSM_RUN:
             UI_Live(hand, test, ticks * NG_TS_MS, test_duration() * NG_TS_MS, cue);
-            break;                                              /* End of the case */
-        case FSM_RESULT:                                        /* Test result */
-            /* Draws the results */
+            break;
+        case FSM_RESULT:
             UI_Result(hand, test, DSP_GetHandMetrics(hand), last_valid, attempts < MAX_ATTEMPTS);
-            break;                                              /* End of the case */
-        case FSM_HAND_SWITCH:                                   /* Hand switch */
-            UI_HandSwitch();                                    /* Draws the notice */
-            break;                                              /* End of the case */
-        case FSM_REPORT:                                        /* Final report */
-            if (report_page == 0U)                              /* First page */
-                UI_ReportValues(&report);                       /* Draws the values */
-            else                                                /* Second page */
-                UI_ReportAlerts(&report);                       /* Draws the alerts */
-            break;                                              /* End of the case */
-        case FSM_FAULT:                                         /* Sensor fault */
-            UI_Fault(fault_cause, AcqSync_GetActiveFaults());   /* Draws cause and current status */
-            break;                                              /* End of the case */
+            break;
+        case FSM_HAND_SWITCH:
+            UI_HandSwitch();
+            break;
+        case FSM_REPORT:
+            if (report_page == 0U)
+                UI_ReportValues(&report);
+            else
+                UI_ReportAlerts(&report);
+            break;
+        case FSM_FAULT:
+            UI_Fault(fault_cause, AcqSync_GetActiveFaults());
+            break;
     }
 
-    OLED_StartFrame();                                          /* Starts sending to the display */
-    redraw = 0;                                                 /* Screen up to date */
+    OLED_StartFrame();
+    redraw = 0;
 }

@@ -8,19 +8,19 @@
  *  at a time: OLED_Task() sends one page per sample, so a full screen takes 8 samples.
  */
 
-#ifndef INC_OLED_UI_H_                                          /* Multiple inclusion guard */
-#define INC_OLED_UI_H_                                          /* Marks the file as already included */
+#ifndef INC_OLED_UI_H_
+#define INC_OLED_UI_H_
 
-#include <stdint.h>                                             /* Fixed-width integer types */
-#include "i2c.h"                                                /* HAL_StatusTypeDef and I2C handle */
-#include "neurogrip_dsp.h"                                      /* Hand, test and result types */
+#include <stdint.h>
+#include "i2c.h"
+#include "neurogrip_dsp.h"
 
 HAL_StatusTypeDef OLED_Init(void);                              /* HAL_ERROR if the display does not respond */
 void    OLED_StartFrame(void);                                  /* To be called after drawing: starts sending the screen */
 uint8_t OLED_Task(void);                                        /* Sends one page; returns 0 if there is nothing to send */
 
 /* Screens: they only write to the library RAM buffer, without I2C traffic */
-void UI_Welcome(const char *now);                               /* Start screen with date and time */
+void UI_Welcome(const char *now);
 void UI_Instructions(NG_Hand_t hand, NG_Test_t test);           /* Test instructions */
 void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint32_t seconds_left);  /* Countdown */
 /* Test in progress */
@@ -29,7 +29,7 @@ void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total
 void UI_Result(NG_Hand_t hand, NG_Test_t test, const HandMetrics_t *m, uint8_t valid, uint8_t can_retry);
 void UI_HandSwitch(void);                                       /* Switch to the left hand */
 void UI_Fault(uint16_t cause, uint16_t now);                    /* Sensor fault */
-void UI_ReportValues(const DiagnosticReport_t *rep);            /* Page 1: DX (right) and SX (left) values */
-void UI_ReportAlerts(const DiagnosticReport_t *rep);            /* Page 2: DX (right) and SX (left) alerts */
+void UI_ReportValues(const DiagnosticReport_t *rep);            /* Page 1: values of right (RH) and left (LH) hand */
+void UI_ReportAlerts(const DiagnosticReport_t *rep);            /* Page 2: alerts of right (RH) and left (LH) hand */
 
-#endif                                                          /* INC_OLED_UI_H_ */
+#endif  /* INC_OLED_UI_H_ */

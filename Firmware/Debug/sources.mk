@@ -24,6 +24,9 @@ C_DEPS :=
 SUBDIRS := \
 Core/Src \
 Core/Startup \
+<<<<<<< Updated upstream
 Drivers/CMSIS/DSP/Source \
+=======
+>>>>>>> Stashed changes
 Drivers/STM32G4xx_HAL_Driver/Src \
 

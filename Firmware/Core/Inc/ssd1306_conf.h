@@ -1,6 +1,6 @@
 /**
  * Private configuration file for the SSD1306 library.
- * This example is configured for STM32F0, I2C and including all fonts.
+ * NeuroGrip configuration: STM32G4, I2C1 and fonts 6x8, 11x18 and 16x26.
  */
 
 #ifndef __SSD1306_CONF_H__

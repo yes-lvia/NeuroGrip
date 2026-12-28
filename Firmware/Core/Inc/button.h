@@ -1,11 +1,17 @@
-#ifndef INC_BUTTON_H_                                           /* Multiple inclusion guard */
-#define INC_BUTTON_H_                                           /* Marks the file as already included */
+/*
+ * button.h
+ *
+ *  NeuroGrip - non-blocking debounce of a push button, read once per sample (5 ms).
+ */
 
-#include "main.h"                                               /* HAL GPIO types */
+#ifndef INC_BUTTON_H_
+#define INC_BUTTON_H_
+
+#include "main.h"
 
 #define COUNT_LIMIT     4U                                      /* Equal readings required (4 x 5 ms = 20 ms) */
 
-typedef struct                                                  /* Button handle */
+typedef struct
 {
     GPIO_TypeDef  *GPIOx;                                       /* GPIO port */
     uint16_t       GPIO_Pin;                                    /* GPIO pin */
@@ -18,4 +24,4 @@ typedef struct                                                  /* Button handle
 void button_init(buttonDef *button, GPIO_TypeDef *port, uint16_t pin, GPIO_PinState init_state);
 GPIO_PinState read_button(buttonDef *button);                   /* Returns the stable level */
 
-#endif                                                          /* INC_BUTTON_H_ */
+#endif  /* INC_BUTTON_H_ */

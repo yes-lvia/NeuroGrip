@@ -4,10 +4,10 @@
  *  NeuroGrip - constants, fault codes and data packet shared among the modules.
  */
 
-#ifndef INC_NEUROGRIP_TYPES_H_                                  /* Multiple inclusion guard */
-#define INC_NEUROGRIP_TYPES_H_                                  /* Marks the file as already included */
+#ifndef INC_NEUROGRIP_TYPES_H_
+#define INC_NEUROGRIP_TYPES_H_
 
-#include <stdint.h>                                             /* Fixed-width integer types */
+#include <stdint.h>
 
 /* Time base: fs = 170 MHz / ((1699 + 1) * (499 + 1)) = 200 Hz (TIM6) */
 #define NG_FS_HZ            200U                                /* Sampling frequency [Hz] */
@@ -24,10 +24,11 @@
 #define FAULT_MASK_FSR      (FAULT_FSR_OPEN | FAULT_FSR_SHORT)  /* All FSR faults */
 #define FAULT_MASK_IMU      (FAULT_IMU_I2C | FAULT_IMU_ID)      /* All IMU faults */
 
-/* Sensor data referring to the same sampling instant (TIM6 update event) */
-typedef struct                                                  /* Data packet of one sample */
+/* Sensor data of the same sampling period: the FSR is converted at the TIM6 update event, the IMU is read
+ * immediately after the end of the conversion. */
+typedef struct
 {
-    uint32_t sample_index;                                      /* Progressive sample number (skips if a sample is lost) */
+    uint32_t sample_index;                                      /* Sequential sample number (it skips a value if a sample is lost) */
     uint32_t timestamp_ms;                                      /* HAL_GetTick() at the end of the ADC conversion [ms] */
     uint16_t fsr_raw;                                           /* 12-bit ADC output (0..4095) */
     float    fsr_voltage;                                       /* Voltage divider output [V] */
@@ -37,4 +38,4 @@ typedef struct                                                  /* Data packet o
     uint16_t fault_flags;                                       /* Faults affecting this sample */
 } SensorPacket_t;
 
-#endif                                                          /* INC_NEUROGRIP_TYPES_H_ */
+#endif  /* INC_NEUROGRIP_TYPES_H_ */
