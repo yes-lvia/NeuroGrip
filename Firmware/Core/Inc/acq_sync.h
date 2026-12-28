@@ -1,79 +1,40 @@
 /*
  * acq_sync.h
  *
- *  NeuroGrip - Fase 2
- *  Acquisizione sincrona a 200 Hz (TIM6 -> TRGO -> ADC1 -> DMA), lettura IMU, controllo OLED,
- *  costruzione dei pacchetti SensorPacket_t e fault handling.
+ *  NeuroGrip - synchronous acquisition of FSR and IMU at 200 Hz and fault checks.
  *
- *  Schema temporale (un ciclo ogni Ts = 5 ms):
- *   t_k   : update event di TIM6 -> TRGO avvia in hardware la conversione ADC1 (nessuna ISR del timer)
- *   +3 us : fine conversione, il DMA copia il risultato in memoria -> HAL_ADC_ConvCpltCallback
- *           (ISR breve: salva raw, tempo e indice, alza tick_pending)
- *   main  : AcqSync_Process() vede tick_pending, legge l'IMU via I2C (fuori dall'ISR),
- *           valuta i fault e costruisce il pacchetto.
+ *  Scheme (same as the TRGO version seen in class, ADC_InternalTemp_IT_2), every Ts = 5 ms:
+ *   1. TIM6 update event -> TRGO starts the ADC1 conversion in hardware (no timer ISR);
+ *   2. after about 12 us (260 cycles at 21.25 MHz) the conversion ends: the ADC callback
+ *      saves the value and sets data_ready;
+ *   3. in main, AcqSync_Process() sees data_ready, reads the IMU over I2C and builds the packet.
  */
 
-#ifndef INC_ACQ_SYNC_H_
-#define INC_ACQ_SYNC_H_
+#ifndef INC_ACQ_SYNC_H_                                         /* Multiple inclusion guard */
+#define INC_ACQ_SYNC_H_                                         /* Marks the file as already included */
 
-#include <stdint.h>
-#include "neurogrip_types.h"
-#include "adc.h"
-#include "tim.h"
-#include "i2c.h"
+#include <stdint.h>                                             /* Fixed-width integer types */
+#include "neurogrip_types.h"                                    /* SensorPacket_t and fault codes */
+#include "adc.h"                                                /* ADC handle */
+#include "tim.h"                                                /* Timer handle */
+#include "i2c.h"                                                /* I2C handle */
 
-/* ---------------------------------------------------------------------------
- * Parametri FSR402 (partitore con pull-down da 10 kOhm alimentato a 3.3 V)
- * ------------------------------------------------------------------------- */
-#define FSR_VREF                    3.3f        /* [V]                                    */
-#define FSR_ADC_LEVELS              4096.0f     /* 2^12                                   */
-#define FSR_R_PULLDOWN              10000.0f    /* [Ohm]                                  */
-#define FSR_ADC_MIN_VALID           15U         /* sotto: possibile circuito aperto       */
-#define FSR_ADC_MAX_VALID           4080U       /* sopra: possibile cortocircuito         */
-#define FSR_OPEN_PERSIST_SAMPLES    400U        /* 2 s                                    */
-#define FSR_SHORT_PERSIST_SAMPLES   40U         /* 200 ms                                 */
-#define FSR_CLEAR_SAMPLES           20U         /* 100 ms di valori validi per azzerare   */
-
-/* ---------------------------------------------------------------------------
- * Parametri I2C / OLED / temporizzazione
- * ------------------------------------------------------------------------- */
-#define OLED_I2C_ADDR               (0x3CU << 1)
-#define OLED_I2C_TIMEOUT_MS         2U
-#define OLED_CHECK_PERIOD_SAMPLES   200U        /* controllo presenza OLED ogni 1 s       */
-#define OLED_MAX_CONSEC_ERR         3U
-#define I2C_RECOVERY_INTERVAL_MS    1000U       /* al massimo un tentativo di recupero al secondo */
-#define ADC_STALL_TIMEOUT_MS        (4U * NG_TS_MS)  /* nessun campione per 20 ms -> FAULT_ADC */
-
-/* Inizializzazione: IMU, controllo OLED, calibrazione ADC, avvio ADC1 DMA e TIM6.
- * Restituisce HAL_ERROR solo se ADC o TIM6 non partono; i guasti dei sensori sono
- * riportati nei flag e non bloccano l'avvio. */
+/* Starts IMU, ADC1 and TIM6. HAL_ERROR only if ADC1 or TIM6 do not start:
+ * sensor faults are reported by AcqSync_GetActiveFaults(). */
+/* Initializes sensors and sampling */
 HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim, I2C_HandleTypeDef *hi2c);
 
-/* Da chiamare a ogni iterazione del while(1). Restituisce 1 se ha prodotto un nuovo
- * pacchetto (quindi una volta ogni 5 ms), 0 altrimenti. */
-uint8_t  AcqSync_Process(SensorPacket_t *pkt);
+/* To be called in while(1). Returns 1 if a new packet was produced (every 5 ms). */
+uint8_t  AcqSync_Process(SensorPacket_t *pkt);                  /* Builds the packet of the new sample */
 
-/* Bitmask dei fault attivi (persistenti), indipendente dal singolo pacchetto. */
-uint16_t AcqSync_GetActiveFaults(void);
+/* Currently active faults (FAULT_...) */
+uint16_t AcqSync_GetActiveFaults(void);                         /* Returns the active fault bits */
 
-/* Il controllo FAULT_FSR_OPEN ha senso solo quando il protocollo prevede contatto sul sensore
- * (prova 2 pinza/rilascio). Durante la prova 1 (tremore a riposo)
- * la lettura a vuoto e' fisiologicamente vicina a 0 e non va interpretata come guasto. */
-void     AcqSync_SetFsrContactExpected(uint8_t enable);
+/* 1 = the patient must squeeze: a zero FSR reading means a disconnected sensor.
+ * 0 = a zero reading is normal (finger not in contact). */
+void     AcqSync_SetFsrContactExpected(uint8_t enable);         /* Enables the disconnected-FSR check */
 
-/* Restituisce 1 (una sola volta) quando l'OLED torna raggiungibile dopo un guasto:
- * il driver del display (Fase 4) dovra' rinviare la sequenza di inizializzazione. */
-uint8_t  AcqSync_OledNeedsReinit(void);
+/* To be called in HAL_ADC_ConvCpltCallback() */
+void     AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc);  /* Saves the conversion result */
 
-uint32_t AcqSync_GetMissedSamples(void);
-
-/* Da richiamare dentro le callback HAL in main.c */
-void     AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc);
-void     AcqSync_AdcErrorCallback(ADC_HandleTypeDef *hadc);
-
-/* Conversioni FSR */
-float    FSR_RawToVoltage(uint16_t raw);            /* [V]                               */
-float    FSR_VoltageToResistance(float voltage);    /* [Ohm]                             */
-float    FSR_VoltageToConductance(float voltage);   /* [uS], indice di forza relativa    */
-
-#endif /* INC_ACQ_SYNC_H_ */
+#endif                                                          /* INC_ACQ_SYNC_H_ */

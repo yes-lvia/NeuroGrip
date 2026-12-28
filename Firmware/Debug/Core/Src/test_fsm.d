@@ -33,10 +33,11 @@ Core/Src/test_fsm.o: ../Core/Src/test_fsm.c ../Core/Inc/main.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_tim_ex.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h \
- ../Core/Inc/test_fsm.h ../Core/Inc/neurogrip_types.h \
- ../Core/Inc/neurogrip_dsp.h ../Core/Inc/acq_sync.h ../Core/Inc/adc.h \
- ../Core/Inc/main.h ../Core/Inc/tim.h ../Core/Inc/i2c.h \
- ../Core/Inc/oled_ui.h ../Core/Inc/visit_log.h
+ ../Core/Inc/test_fsm.h ../Core/Inc/acq_sync.h \
+ ../Core/Inc/neurogrip_types.h ../Core/Inc/adc.h ../Core/Inc/main.h \
+ ../Core/Inc/tim.h ../Core/Inc/i2c.h ../Core/Inc/neurogrip_dsp.h \
+ ../Core/Inc/oled_ui.h ../Core/Inc/neurogrip_dsp.h \
+ ../Core/Inc/visit_log.h ../Core/Inc/button.h
 ../Core/Inc/main.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal.h:
 ../Core/Inc/stm32g4xx_hal_conf.h:
@@ -73,12 +74,14 @@ Core/Src/test_fsm.o: ../Core/Src/test_fsm.c ../Core/Inc/main.h \
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h:
 ../Core/Inc/test_fsm.h:
-../Core/Inc/neurogrip_types.h:
-../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/acq_sync.h:
+../Core/Inc/neurogrip_types.h:
 ../Core/Inc/adc.h:
 ../Core/Inc/main.h:
 ../Core/Inc/tim.h:
 ../Core/Inc/i2c.h:
+../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/oled_ui.h:
+../Core/Inc/neurogrip_dsp.h:
 ../Core/Inc/visit_log.h:
+../Core/Inc/button.h:

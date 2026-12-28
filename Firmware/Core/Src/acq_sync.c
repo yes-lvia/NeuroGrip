@@ -1,394 +1,191 @@
 /*
  * acq_sync.c
  *
- *  NeuroGrip - Fase 2
- *  Acquisizione sincrona a 200 Hz e fault handling.
+ *  NeuroGrip - synchronous acquisition of FSR and IMU at 200 Hz and fault checks.
  */
 
-#include "acq_sync.h"
-#include "mpu6500.h"
+#include "acq_sync.h"                                           /* Module interface */
+#include "mpu6500.h"                                            /* IMU driver */
 
-#define ADC_DMA_LEN     1U      /* un solo canale (FSR): una conversione per ogni trigger di TIM6 */
+/* FSR402 in a voltage divider: 3.3 V - FSR - output (PA0) - 10 kOhm - GND */
+#define V_REF                   3.3f                            /* [V] */
+#define LEVELS                  4096.0f                         /* 2^12 */
+#define R_PULLDOWN              10000.0f                        /* [Ohm] */
 
-/* ---------------------------------------------------------------------------
- * Handle delle periferiche
- * ------------------------------------------------------------------------- */
-static ADC_HandleTypeDef *adc_handle   = NULL;
-static TIM_HandleTypeDef *timer_handle = NULL;
-static I2C_HandleTypeDef *i2c_handle   = NULL;
+/* Fault checks */
+#define FSR_RAW_MIN             15U                             /* Below: open circuit or no pressure */
+#define FSR_RAW_MAX             4080U                           /* Above: short circuit */
+#define FSR_OPEN_SAMPLES        400U                            /* 2 s in a row */
+#define FSR_SHORT_SAMPLES       40U                             /* 200 ms in a row */
+#define IMU_MAX_ERRORS          3U                              /* Consecutive failed readings */
+#define IMU_RETRY_MS            1000U                           /* One recovery attempt per second */
 
-/* Buffer scritto dal DMA in modalita' circolare */
-static uint16_t adc_dma_buf[ADC_DMA_LEN];
+static ADC_HandleTypeDef *adc_handle   = NULL;                  /* ADC handle */
+static TIM_HandleTypeDef *timer_handle = NULL;                  /* Timer handle */
 
-/* ---------------------------------------------------------------------------
- * Variabili condivise tra ISR (callback ADC/DMA) e main loop: volatile
- * ------------------------------------------------------------------------- */
-static volatile uint8_t  tick_pending   = 0;   /* 1 = nuovo campione da servire          */
-static volatile uint16_t isr_fsr_raw    = 0;
-static volatile uint32_t isr_time_ms    = 0;
-static volatile uint32_t isr_index      = 0;
-static volatile uint32_t sample_counter = 0;
-static volatile uint32_t isr_missed     = 0;   /* tick arrivati con il precedente ancora pendente */
-static volatile uint8_t  adc_error      = 0;
+/* Variables shared between the ADC callback and main */
+static volatile uint8_t  data_ready = 0;                        /* 1 = new sample available */
+static volatile uint16_t isr_raw    = 0;                        /* ADC value */
+static volatile uint32_t isr_time   = 0;                        /* Conversion time [ms] */
+static volatile uint32_t isr_index  = 0;                        /* Sample number */
 
-/* ---------------------------------------------------------------------------
- * Stato usato solo nel main loop
- * ------------------------------------------------------------------------- */
-static uint16_t active_faults   = FAULT_NONE;
-static uint32_t last_sample_ms  = 0;
-static uint32_t missed_seen     = 0;
-static uint32_t last_recovery_ms = 0;
-
-static uint8_t  imu_ready       = 0;
-
-static uint16_t fsr_low_cnt     = 0;
-static uint16_t fsr_high_cnt    = 0;
-static uint16_t fsr_ok_cnt      = 0;
-static uint8_t  fsr_contact_expected = 0;
-
-static uint16_t oled_div        = 0;
-static uint8_t  oled_err        = 0;
-static uint8_t  oled_reinit_req = 0;
+/* State of the checks (used only in main) */
+static uint16_t active_faults    = FAULT_NONE;                  /* Active faults (one bit each) */
+static uint8_t  contact_expected = 0;                           /* 1 = the patient must squeeze */
+static uint16_t fsr_low_count    = 0;                           /* Consecutive low readings */
+static uint16_t fsr_high_count   = 0;                           /* Consecutive high readings */
+static uint8_t  imu_errors       = 0;                           /* Consecutive IMU errors */
+static uint32_t imu_last_retry   = 0;                           /* Time of the last recovery attempt [ms] */
 
 
-/* ===========================================================================
- * Conversioni FSR
- * ========================================================================= */
-
-float FSR_RawToVoltage(uint16_t raw)
+/* FSR conductance [uS]. From the divider V = VREF * R / (Rfsr + R) we obtain
+ *   Rfsr = R * (VREF - V) / V   ->   G = 1 / Rfsr = V / (R * (VREF - V))
+ * G grows roughly in proportion to the force, the voltage does not: for this reason the
+ * percentage calculations (instability, decrement, 90%-10%) are done on G. */
+static float fsr_conductance(float voltage)                     /* Conversion from voltage to conductance */
 {
-    return (float)raw * FSR_VREF / FSR_ADC_LEVELS;
+    return 1.0e6f * voltage / (R_PULLDOWN * (V_REF - voltage));  /* G = V / (R * (VREF - V)), in uS */
 }
 
-float FSR_VoltageToResistance(float voltage)
+/* An FSR fault is declared only if the abnormal reading persists over time */
+static void fsr_check(uint16_t raw)                             /* FSR fault check */
 {
-    /* Partitore: V = VREF * Rpd / (Rfsr + Rpd)  ->  Rfsr = Rpd * (VREF - V) / V */
-    if (voltage < 0.001f)
-        return 1.0e9f;              /* nessuna pressione o circuito aperto: resistenza molto alta */
-    return FSR_R_PULLDOWN * (FSR_VREF - voltage) / voltage;
+    if (!contact_expected || (raw >= FSR_RAW_MIN))              /* Contact not required or normal reading */
+        fsr_low_count = 0;                                      /* Clears the low reading counter */
+    else if (fsr_low_count < FSR_OPEN_SAMPLES)                  /* Low reading during the pinch */
+        fsr_low_count++;                                        /* Increments up to the limit */
+
+    if (raw <= FSR_RAW_MAX)                                     /* Reading below full scale */
+        fsr_high_count = 0;                                     /* Clears the high reading counter */
+    else if (fsr_high_count < FSR_SHORT_SAMPLES)                /* Full-scale reading */
+        fsr_high_count++;                                       /* Increments up to the limit */
+
+    active_faults &= (uint16_t)~FAULT_MASK_FSR;                 /* Clears the FSR fault bits */
+    if (fsr_low_count >= FSR_OPEN_SAMPLES)                      /* Low reading for 2 s */
+        active_faults |= FAULT_FSR_OPEN;                        /* Reports a disconnected FSR */
+    if (fsr_high_count >= FSR_SHORT_SAMPLES)                    /* High reading for 200 ms */
+        active_faults |= FAULT_FSR_SHORT;                       /* Reports an FSR short circuit */
 }
 
-float FSR_VoltageToConductance(float voltage)
+/* Updates the IMU faults according to the initialization result */
+static void imu_set_status(int8_t result)                       /* IMU fault update */
 {
-    /* La conduttanza dell'FSR402 cresce in modo circa proporzionale alla forza: e' usata come
-     * indice di forza relativa. La conversione in newton richiede una calibrazione con pesi noti. */
-    return 1.0e6f / FSR_VoltageToResistance(voltage);
+    active_faults &= (uint16_t)~FAULT_MASK_IMU;                 /* Clears the IMU fault bits */
+    if (result == MPU6500_ERR_ID)                               /* Wrong identifier */
+        active_faults |= FAULT_IMU_ID;                          /* Reports an unrecognized IMU */
+    else if (result != MPU6500_OK)                              /* Any other error */
+        active_faults |= FAULT_IMU_I2C;                         /* Reports an I2C error */
 }
 
-
-/* ===========================================================================
- * Funzioni interne
- * ========================================================================= */
-
-static void adc_restart(void)
+/* IMU reading. If the data is not available the sample is marked as invalid;
+ * after IMU_MAX_ERRORS consecutive errors the sensor is declared faulty and the firmware
+ * tries to reinitialize it once per second. */
+static void imu_acquire(SensorPacket_t *pkt)                    /* IMU reading with error handling */
 {
-    /* Stessa strategia vista a lezione per l'overrun: arresto e riavvio di ADC + DMA.
-     * TIM6 continua a generare il TRGO, quindi la base dei tempi non cambia. */
-    HAL_ADC_Stop_DMA(adc_handle);
-    HAL_ADC_Start_DMA(adc_handle, (uint32_t *)adc_dma_buf, ADC_DMA_LEN);
-}
-
-static void fsr_check_faults(uint16_t raw)
-{
-    /* Contatori di persistenza: un singolo valore fuori soglia non e' un guasto */
-    if (raw < FSR_ADC_MIN_VALID)
+    if (((active_faults & FAULT_MASK_IMU) == 0U) &&             /* No IMU fault already active */
+        (MPU6500_ReadAll(pkt->accel_g, pkt->gyro_dps) == MPU6500_OK))  /* Successful reading */
     {
-        if (fsr_low_cnt < 0xFFFFU) fsr_low_cnt++;
-        fsr_high_cnt = 0;
-        fsr_ok_cnt = 0;
-    }
-    else if (raw > FSR_ADC_MAX_VALID)
-    {
-        if (fsr_high_cnt < 0xFFFFU) fsr_high_cnt++;
-        fsr_low_cnt = 0;
-        fsr_ok_cnt = 0;
-    }
-    else
-    {
-        if (fsr_ok_cnt < 0xFFFFU) fsr_ok_cnt++;
-        fsr_low_cnt = 0;
-        fsr_high_cnt = 0;
+        imu_errors = 0;                                         /* Clears the consecutive errors */
+        return;                                                 /* Valid data: done */
     }
 
-    if (fsr_contact_expected && (fsr_low_cnt >= FSR_OPEN_PERSIST_SAMPLES))
-        active_faults |= FAULT_FSR_OPEN;
-    if (!fsr_contact_expected)
-        active_faults &= (uint16_t)~FAULT_FSR_OPEN;
-
-    if (fsr_high_cnt >= FSR_SHORT_PERSIST_SAMPLES)
-        active_faults |= FAULT_FSR_SHORT;
-
-    if (fsr_ok_cnt >= FSR_CLEAR_SAMPLES)
-        active_faults &= (uint16_t)~(FAULT_FSR_OPEN | FAULT_FSR_SHORT);
-    if (fsr_low_cnt >= FSR_CLEAR_SAMPLES)
-        active_faults &= (uint16_t)~FAULT_FSR_SHORT;
-}
-
-static void apply_imu_init_result(int8_t res)
-{
-    if (res == MPU6500_OK)
+    for (uint8_t i = 0; i < 3U; i++)                            /* For each of the 3 axes */
     {
-        imu_ready = 1;
-        active_faults &= (uint16_t)~(FAULT_IMU_ID | FAULT_IMU_I2C);
+        pkt->accel_g[i]  = 0.0f;                                /* Acceleration not available */
+        pkt->gyro_dps[i] = 0.0f;                                /* Angular velocity not available */
     }
-    else if (res == MPU6500_ERR_ID)
+    pkt->fault_flags |= FAULT_IMU_I2C;                          /* Marks the sample as invalid */
+
+    if (imu_errors < IMU_MAX_ERRORS)                            /* Error limit not reached yet */
     {
-        imu_ready = 0;
-        active_faults |= FAULT_IMU_ID;
-    }
-    else
-    {
-        imu_ready = 0;
-        active_faults |= FAULT_IMU_I2C;
-    }
-}
-
-static void imu_try_recovery(void)
-{
-    uint32_t now = HAL_GetTick();
-
-    /* Limite di frequenza: il recupero richiede qualche ms e non deve ripetersi a ogni campione */
-    if ((now - last_recovery_ms) < I2C_RECOVERY_INTERVAL_MS)
-        return;
-
-    last_recovery_ms = now;
-    apply_imu_init_result(MPU6500_Recover());
-}
-
-static void imu_acquire(SensorPacket_t *pkt, uint16_t *sample_flags)
-{
-    MPU6500_Data_t imu;
-
-    if (imu_ready && (MPU6500_ReadAll(&imu) == MPU6500_OK))
-    {
-        for (uint8_t i = 0; i < 3U; i++)
-        {
-            pkt->accel_g[i]  = imu.accel_g[i];
-            pkt->gyro_dps[i] = imu.gyro_dps[i];
-        }
-        active_faults &= (uint16_t)~FAULT_IMU_I2C;
-        return;
+        imu_errors++;                                           /* Counts the error */
+        if (imu_errors == IMU_MAX_ERRORS)                       /* Third consecutive error */
+            active_faults |= FAULT_IMU_I2C;                     /* Declares the fault */
     }
 
-    /* Dato IMU non valido per questo campione: valori a zero e flag nel pacchetto */
-    for (uint8_t i = 0; i < 3U; i++)
+    /* Active fault and at least 1 s elapsed */
+    if ((active_faults & FAULT_MASK_IMU) && ((HAL_GetTick() - imu_last_retry) >= IMU_RETRY_MS))
     {
-        pkt->accel_g[i]  = 0.0f;
-        pkt->gyro_dps[i] = 0.0f;
-    }
-    *sample_flags |= FAULT_IMU_I2C;
-
-    /* Guasto persistente: errori consecutivi oltre soglia oppure IMU non inizializzato */
-    if (!imu_ready || (MPU6500_GetConsecErrors() >= MPU6500_MAX_CONSEC_ERR))
-    {
-        if (imu_ready)
-            active_faults |= FAULT_IMU_I2C;
-        imu_try_recovery();
-    }
-}
-
-static void oled_check(void)
-{
-    HAL_StatusTypeDef st;
-
-    if (++oled_div < OLED_CHECK_PERIOD_SAMPLES)
-        return;
-    oled_div = 0;
-
-    /* Un solo tentativo con timeout breve: il controllo dura poche decine di us */
-    st = HAL_I2C_IsDeviceReady(i2c_handle, OLED_I2C_ADDR, 1, OLED_I2C_TIMEOUT_MS);
-
-    if (st == HAL_OK)
-    {
-        if (active_faults & FAULT_OLED_I2C)
-            oled_reinit_req = 1;        /* il display e' tornato: andra' reinizializzato */
-        oled_err = 0;
-        active_faults &= (uint16_t)~FAULT_OLED_I2C;
-        return;
-    }
-
-    if (oled_err < 255U)
-        oled_err++;
-
-    if (oled_err >= OLED_MAX_CONSEC_ERR)
-    {
-        active_faults |= FAULT_OLED_I2C;
-
-        /* HAL_BUSY = linea bloccata: si reinizializza la periferica (condivisa con l'IMU).
-         * HAL_ERROR = NACK (display scollegato): la periferica I2C funziona, basta il flag. */
-        if (st == HAL_BUSY)
-            imu_try_recovery();
-    }
-}
-
-static void adc_watchdog(void)
-{
-    /* Se il DMA si e' fermato (overrun, errore) non arrivano piu' callback:
-     * dopo 4 periodi senza campioni si dichiara il guasto e si riavvia la catena. */
-    if ((HAL_GetTick() - last_sample_ms) > ADC_STALL_TIMEOUT_MS)
-    {
-        active_faults |= FAULT_ADC;
-        adc_restart();
-        last_sample_ms = HAL_GetTick();
+        imu_last_retry = HAL_GetTick();                         /* Stores the time of the attempt */
+        imu_set_status(MPU6500_Recover());                      /* Reinitializes the IMU and updates the faults */
+        if ((active_faults & FAULT_MASK_IMU) == 0U)             /* Recovery successful */
+            imu_errors = 0;                                     /* Clears the consecutive errors */
     }
 }
 
 
-/* ===========================================================================
- * API
- * ========================================================================= */
-
+/* Acquisition startup */
 HAL_StatusTypeDef AcqSync_Init(ADC_HandleTypeDef *hadc, TIM_HandleTypeDef *htim, I2C_HandleTypeDef *hi2c)
 {
-    HAL_StatusTypeDef st;
+    HAL_StatusTypeDef adc_status, tim_status;                   /* ADC and timer startup result */
 
-    if ((hadc == NULL) || (htim == NULL) || (hi2c == NULL))
-        return HAL_ERROR;
+    if ((hadc == NULL) || (htim == NULL) || (hi2c == NULL))     /* Pointer check */
+        return HAL_ERROR;                                       /* Invalid handle */
 
-    adc_handle   = hadc;
-    timer_handle = htim;
-    i2c_handle   = hi2c;
+    adc_handle   = hadc;                                        /* Stores the ADC handle */
+    timer_handle = htim;                                        /* Stores the timer handle */
 
-    /* 1. IMU (prima dell'avvio del timer, cosi' l'inizializzazione non interferisce con i tick) */
-    apply_imu_init_result(MPU6500_Init(i2c_handle));
+    imu_set_status(MPU6500_Init(hi2c));                         /* Initializes the IMU and records its status */
 
-    /* 2. Presenza dell'OLED */
-    if (HAL_I2C_IsDeviceReady(i2c_handle, OLED_I2C_ADDR, 3, OLED_I2C_TIMEOUT_MS) != HAL_OK)
-    {
-        active_faults |= FAULT_OLED_I2C;
-        oled_err = OLED_MAX_CONSEC_ERR;
-    }
-
-    /* 3. Calibrazione dell'offset dell'ADC (da eseguire con ADC disabilitato, prima dello start) */
+    /* ADC self-calibration: corrects the offset error, must run before the start */
+    /* Calibration in single-ended mode */
     if (HAL_ADCEx_Calibration_Start(adc_handle, ADC_SINGLE_ENDED) != HAL_OK)
-        return HAL_ERROR;
+        return HAL_ERROR;                                       /* Calibration failed */
 
-    /* 4. ADC in attesa del trigger esterno (TRGO di TIM6), risultati trasferiti dal DMA */
-    st = HAL_ADC_Start_DMA(adc_handle, (uint32_t *)adc_dma_buf, ADC_DMA_LEN);
-    if (st != HAL_OK)
-        return st;
+    /* ADC first (it waits for the trigger), then the timer: the first trigger is not lost */
+    adc_status = HAL_ADC_Start_IT(adc_handle);                  /* Enables the ADC with interrupt */
+    if (adc_status != HAL_OK)                                   /* ADC not started */
+        return adc_status;                                      /* Returns the error */
 
-    /* 5. Avvio del timer senza interrupt: il TRGO e' gestito in hardware */
-    last_sample_ms = HAL_GetTick();
-    st = HAL_TIM_Base_Start(timer_handle);
-    if (st != HAL_OK)
-        HAL_ADC_Stop_DMA(adc_handle);
+    tim_status = HAL_TIM_Base_Start(timer_handle);              /* Starts TIM6 without interrupt */
+    if (tim_status != HAL_OK)                                   /* Timer not started */
+        HAL_ADC_Stop_IT(adc_handle);                            /* Stops the ADC */
 
-    return st;
+    return tim_status;                                          /* Returns the result */
 }
 
-
-uint8_t AcqSync_Process(SensorPacket_t *pkt)
+uint8_t AcqSync_Process(SensorPacket_t *pkt)                    /* Data packet preparation */
 {
-    uint16_t raw;
-    uint32_t t_ms, idx, missed;
-    uint16_t sample_flags = FAULT_NONE;
+    if ((pkt == NULL) || !data_ready)                           /* Null pointer or no new sample */
+        return 0;                                               /* No packet produced */
 
-    if (pkt == NULL)
-        return 0;
+    /* Copy of the values saved by the callback: the next sample arrives after 5 ms */
+    pkt->fsr_raw      = isr_raw;                                /* Raw FSR value */
+    pkt->timestamp_ms = isr_time;                               /* Sampling time */
+    pkt->sample_index = isr_index;                              /* Sample number */
+    data_ready = 0;                                             /* Sample taken over */
 
-    /* Errore segnalato dalla HAL (overrun o errore DMA): riavvio della catena */
-    if (adc_error)
-    {
-        adc_error = 0;
-        active_faults |= FAULT_ADC;
-        adc_restart();
-    }
+    pkt->fsr_voltage     = (float)pkt->fsr_raw * V_REF / LEVELS;  /* Conversion to volts */
+    pkt->fsr_conductance = fsr_conductance(pkt->fsr_voltage);   /* Conversion to conductance */
+    pkt->fault_flags     = FAULT_NONE;                          /* No initial fault */
+    if (pkt->fsr_raw > FSR_RAW_MAX)                             /* Full-scale reading */
+        pkt->fault_flags |= FAULT_FSR_SHORT;                    /* Invalid FSR sample */
 
-    if (!tick_pending)
-    {
-        adc_watchdog();
-        return 0;
-    }
+    fsr_check(pkt->fsr_raw);                                    /* Checks the FSR faults */
+    imu_acquire(pkt);                                           /* Reads accelerometer and gyroscope */
 
-    /* Copia dei dati salvati dalla ISR, poi rilascio del flag.
-     * Il prossimo tick arriva dopo 5 ms: la copia (poche istruzioni) e' completata molto prima.
-     * Se il main loop fosse in ritardo di un intero Ts, la ISR lo rileva (isr_missed). */
-    raw    = isr_fsr_raw;
-    t_ms   = isr_time_ms;
-    idx    = isr_index;
-    missed = isr_missed;
-    tick_pending = 0;
-
-    last_sample_ms = t_ms;
-    active_faults &= (uint16_t)~FAULT_ADC;
-
-    if (missed != missed_seen)
-    {
-        missed_seen = missed;
-        sample_flags |= FAULT_DEADLINE;
-    }
-
-    /* --- FSR --- */
-    pkt->sample_index = idx;
-    pkt->timestamp_ms = t_ms;
-    pkt->fsr_raw      = raw;
-    pkt->fsr_voltage  = FSR_RawToVoltage(raw);
-    pkt->fsr_conductance = FSR_VoltageToConductance(pkt->fsr_voltage);
-    fsr_check_faults(raw);
-    if (raw > FSR_ADC_MAX_VALID)
-        sample_flags |= FAULT_FSR_SHORT;
-
-    /* --- IMU (lettura I2C bloccante con timeout di 2 ms, eseguita nel main e non nella ISR) --- */
-    imu_acquire(pkt, &sample_flags);
-
-    /* --- OLED (controllo periodico di presenza) --- */
-    oled_check();
-
-    pkt->fault_flags = (uint16_t)(active_faults | sample_flags);
-
-    return 1;
+    pkt->fault_flags |= active_faults;                          /* Adds the persistent faults */
+    return 1;                                                   /* Packet ready */
 }
 
-
-uint16_t AcqSync_GetActiveFaults(void)
+uint16_t AcqSync_GetActiveFaults(void)                          /* Active fault getter */
 {
-    return active_faults;
+    return active_faults;                                       /* Returns the fault bits */
 }
 
-
-void AcqSync_SetFsrContactExpected(uint8_t enable)
+void AcqSync_SetFsrContactExpected(uint8_t enable)              /* Sets the expected contact */
 {
-    fsr_contact_expected = (enable != 0U) ? 1U : 0U;
-    fsr_low_cnt = 0;
+    contact_expected = enable;                                  /* Stores the request */
 }
 
-
-uint8_t AcqSync_OledNeedsReinit(void)
+/* Interrupt context: only copies and flags, no blocking function */
+void AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc)       /* End-of-conversion callback */
 {
-    uint8_t req = oled_reinit_req;
-    oled_reinit_req = 0;
-    return req;
-}
+    if (hadc != adc_handle)                                     /* Interrupt from another ADC */
+        return;                                                 /* Ignores the call */
 
-
-uint32_t AcqSync_GetMissedSamples(void)
-{
-    return missed_seen;
-}
-
-/* ===========================================================================
- * Callback (contesto di interrupt): solo copie e flag, nessuna chiamata bloccante
- * ========================================================================= */
-
-void AcqSync_AdcConvCpltCallback(ADC_HandleTypeDef *hadc)
-{
-    if (hadc != adc_handle)
-        return;
-
-    if (tick_pending)
-        isr_missed++;               /* il campione precedente non e' stato servito in tempo */
-
-    isr_fsr_raw = adc_dma_buf[0];
-    isr_time_ms = HAL_GetTick();
-    isr_index   = sample_counter;
-    sample_counter++;
-    tick_pending = 1;
-}
-
-
-void AcqSync_AdcErrorCallback(ADC_HandleTypeDef *hadc)
-{
-    if (hadc == adc_handle)
-        adc_error = 1;
+    isr_raw  = (uint16_t)HAL_ADC_GetValue(hadc);                /* Reads the conversion result */
+    isr_time = HAL_GetTick();                                   /* Records the time [ms] */
+    isr_index++;                                                /* Increments the sample number */
+    data_ready = 1;                                             /* Signals the new sample to main */
 }

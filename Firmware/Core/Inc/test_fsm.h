@@ -1,71 +1,37 @@
 /*
  * test_fsm.h
  *
- *  NeuroGrip - Fase 4
- *  Macchina a stati della visita ambulatoriale, comandata dal pulsante B1:
- *   - pressione breve (< 1.5 s): avvia / conferma / pagina successiva
- *   - pressione lunga (>= 1.5 s): reset della visita (ritorno al benvenuto)
+ *  NeuroGrip - visit sequence (state machine) controlled by the blue button B1:
+ *   - short press: start / confirm / next page
+ *   - long press (1.5 s): cancels everything and returns to the start screen
  *
- *  Sequenza:
- *   WELCOME -> [INSTR -> READY -> RUN -> RESULT] x 3 prove (DX) -> HAND_SWITCH
- *           -> [INSTR -> READY -> RUN -> RESULT] x 3 prove (SX) -> REPORT
- *   Da RUN si passa a FAULT se si stacca l'FSR o l'IMU; da FAULT si ripete la prova.
- *   Il report ha 3 pagine (biomarcatori, asimmetria/alert/score, dati della visita).
- *   Aggiornamento RTC: ogni passaggio genera un evento con data e ora (visit_log.h).
- *
- *  FSM_Update() va chiamata una volta per campione (ogni 5 ms): tutte le temporizzazioni
- *  sono contate in campioni, quindi derivano dalla base dei tempi di TIM6.
+ *   WELCOME -> [INSTR -> READY -> RUN -> RESULT] x 3 tests, right hand
+ *           -> HAND_SWITCH
+ *           -> [INSTR -> READY -> RUN -> RESULT] x 3 tests, left hand
+ *           -> REPORT
+ *   RUN -> FAULT if a sensor fails during the test; from FAULT the test is repeated.
  */
 
-#ifndef INC_TEST_FSM_H_
-#define INC_TEST_FSM_H_
+#ifndef INC_TEST_FSM_H_                                         /* Multiple inclusion guard */
+#define INC_TEST_FSM_H_                                         /* Marks the file as already included */
 
-#include <stdint.h>
-#include "neurogrip_types.h"
-#include "neurogrip_dsp.h"
+#include <stdint.h>                                             /* Fixed-width integer types */
 
-/* ---------------------------------------------------------------------------
- * Pin (devono coincidere con il file .ioc)
- * ------------------------------------------------------------------------- */
-#define FSM_BUTTON_PORT         GPIOC
-#define FSM_BUTTON_PIN          GPIO_PIN_13     /* B1: livello alto quando premuto      */
-/* Aggiornamento: LED esterni rimossi. Le indicazioni al paziente sono solo sul display OLED. */
-
-/* ---------------------------------------------------------------------------
- * Temporizzazioni [campioni da 5 ms]
- * ------------------------------------------------------------------------- */
-#define FSM_MS(ms)              ((uint32_t)(ms) / NG_TS_MS)
-#define BTN_STABLE_TICKS        4U              /* antirimbalzo: 20 ms                  */
-#define BTN_LONG_TICKS          FSM_MS(1500)    /* pressione lunga                      */
-#define READY_TICKS             FSM_MS(3000)    /* conto alla rovescia prima della prova */
-#define UI_REFRESH_TICKS        FSM_MS(100)     /* aggiornamento OLED a 10 Hz            */
-#define MAX_ATTEMPTS            2U              /* tentativi per prova non valida        */
-
-/* Prova 2: finestra di presa guidata dal display */
-#define PINCH_SQUEEZE_START_MS  2000U           /* "STRINGI"                             */
-#define PINCH_RELEASE_MS        DSP_PINCH_RELEASE_MS /* "RILASCIA"                            */
-
-/* Prova 3: durata delle indicazioni "VIA!" e "STOP" */
-#define TAP_CUE_WINDOW_MS       DSP_TAP_STOP_MS
-
-/* Guasti che interrompono una prova (l'OLED non e' necessario alla misura) */
-#define FSM_ABORT_FAULTS        (FAULT_MASK_FSR | FAULT_IMU_I2C | FAULT_IMU_ID | FAULT_ADC)
-
-typedef enum
+typedef enum                                                    /* Visit states */
 {
-    FSM_WELCOME = 0,
-    FSM_INSTR,          /* istruzioni della prova                    */
-    FSM_READY,          /* conto alla rovescia 3 s                   */
-    FSM_RUN,            /* prova in corso                            */
-    FSM_RESULT,         /* esito della prova                         */
-    FSM_HAND_SWITCH,    /* passaggio alla mano sinistra              */
-    FSM_REPORT,         /* cruscotto finale (3 pagine)               */
-    FSM_FAULT           /* prova annullata per guasto di un sensore  */
+    FSM_WELCOME = 0,                                            /* Start screen with date and time */
+    FSM_INSTR,                                                  /* Test instructions */
+    FSM_READY,                                                  /* 3 s countdown */
+    FSM_RUN,                                                    /* Test in progress */
+    FSM_RESULT,                                                 /* Test result */
+    FSM_HAND_SWITCH,                                            /* Switch to the left hand */
+    FSM_REPORT,                                                 /* Final report (2 pages) */
+    FSM_FAULT                                                   /* Test cancelled because of a sensor fault */
 } FSM_State_t;
 
-void        FSM_Init(void);
-void        FSM_Update(uint8_t may_draw);   /* may_draw = 0: nessun disegno in questo campione */
-FSM_State_t FSM_GetState(void);
-void        FSM_RequestRedraw(void);    /* ridisegno forzato (es. OLED reinizializzato) */
+void        FSM_Init(void);                                     /* Initializes button and visit */
+void        FSM_Update(void);                                   /* To be called at every sample (5 ms): button, timing, states */
+void        FSM_Draw(void);                                     /* Redraws the screen, if needed */
+FSM_State_t FSM_GetState(void);                                 /* Returns the current state */
 
-#endif /* INC_TEST_FSM_H_ */
+#endif                                                          /* INC_TEST_FSM_H_ */

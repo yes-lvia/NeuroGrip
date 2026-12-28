@@ -1,9 +1,7 @@
-../Core/Src/visit_log.c:22:16:read_rtc	16	static
-../Core/Src/visit_log.c:28:13:format_time	56	static
-../Core/Src/visit_log.c:39:9:VisitLog_Init	24	static
-../Core/Src/visit_log.c:52:9:VisitLog_RtcOk	4	static
-../Core/Src/visit_log.c:57:6:VisitLog_Now	24	static
-../Core/Src/visit_log.c:67:6:VisitLog_NewVisit	48	static
-../Core/Src/visit_log.c:85:13:VisitLog_GetVisitId	4	static
-../Core/Src/visit_log.c:86:13:VisitLog_GetVisitStart	4	static
-../Core/Src/visit_log.c:88:6:VisitLog_Event	56	static
+../Core/Src/visit_log.c:19:13:read_rtc	8	static
+../Core/Src/visit_log.c:25:9:VisitLog_Init	16	static
+../Core/Src/visit_log.c:34:9:VisitLog_RtcOk	4	static
+../Core/Src/visit_log.c:39:6:VisitLog_Now	48	static
+../Core/Src/visit_log.c:51:6:VisitLog_NewVisit	40	static
+../Core/Src/visit_log.c:64:13:VisitLog_GetVisitId	4	static
+../Core/Src/visit_log.c:69:6:VisitLog_Event	80	static

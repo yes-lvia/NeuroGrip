@@ -1,189 +1,83 @@
 /*
  * dsp_filters.c
  *
- *  NeuroGrip - Fase 3
- *  Implementazione dei blocchi DSP elementari.
+ *  NeuroGrip - IIR filter coefficients and peak detection.
  *
- *  Coefficienti ottenuti con scipy.signal.butter (fs = 200 Hz), normalizzati con a0 = 1:
- *   - passa-basso:  butter(N = 2, fc, 'low')          -> biquad con zeri doppi in z = -1
- *   - passa-banda:  butter(N = 1, [f1, f2], 'band')   -> biquad con zeri in z = +1 e z = -1
- *  Lo script di progetto e' in tools/design_filters.py.
+ *  Coefficients computed with scipy.signal.butter (tools/filtri_neurogrip.py), fs = 200 Hz.
+ *  CMSIS-DSP order: {b0, b1, b2, a1, a2}, with a0 omitted and the signs of a1 and a2 inverted.
  */
 
-#include <math.h>
-#include "dsp_filters.h"
+#include "dsp_filters.h"                                        /* Module interface */
 
-/* ===========================================================================
- * Coefficienti (fs = 200 Hz)
- * ========================================================================= */
-
-/* LP 15 Hz:  H(z) = K (1 + z^-1)^2 / (1 + a1 z^-1 + a2 z^-2),  guadagno in continua = 1 */
-const BiquadCoeffs_t BQ_FSR_LP_15HZ =
+/* butter(2, 15, 'low') */
+const float32_t COEFF_FSR_LP[5U * IIR_NUM_STAGES] =             /* Force: low-pass 15 Hz */
 {
-    .b0 =  4.1253537242e-02f, .b1 =  8.2507074483e-02f, .b2 =  4.1253537242e-02f,
-    .a1 = -1.3489677453e+00f, .a2 =  5.1398189422e-01f
+    /* b0, b1, b2, a1, a2 */
+    4.1253537242e-02f, 8.2507074483e-02f, 4.1253537242e-02f, 1.3489677453e+00f, -5.1398189422e-01f
 };
 
-/* BP 4-8 Hz: H(z) = K (1 - z^-2) / (1 + a1 z^-1 + a2 z^-2),  guadagno 1 a f0 = 5.66 Hz */
-const BiquadCoeffs_t BQ_FSR_BP_4_8HZ =
+/* butter(1, [4, 8], 'band') */
+const float32_t COEFF_FSR_BP[5U * IIR_NUM_STAGES] =             /* Force: band-pass 4-8 Hz */
 {
-    .b0 =  5.9190703818e-02f, .b1 =  0.0f,              .b2 = -5.9190703818e-02f,
-    .a1 = -1.8519443431e+00f, .a2 =  8.8161859236e-01f
+    5.9190703818e-02f, 0.0f, -5.9190703818e-02f, 1.8519443431e+00f, -8.8161859236e-01f  /* b0, b1, b2, a1, a2 */
 };
 
-/* BP 4-6 Hz: H(z) = K (1 - z^-2) / (1 + a1 z^-1 + a2 z^-2),  guadagno 1 a f0 = 4.90 Hz */
-const BiquadCoeffs_t BQ_ACC_BP_4_6HZ =
+/* butter(1, [4, 6], 'band'): also removes gravity (0 Hz component) */
+const float32_t COEFF_ACC_BP[5U * IIR_NUM_STAGES] =             /* Acceleration:  band-pass 4-6 Hz */
 {
-    .b0 =  3.0468747091e-02f, .b1 =  0.0f,              .b2 = -3.0468747091e-02f,
-    .a1 = -1.9161349256e+00f, .a2 =  9.3906250582e-01f
+    3.0468747091e-02f, 0.0f, -3.0468747091e-02f, 1.9161349256e+00f, -9.3906250582e-01f  /* b0, b1, b2, a1, a2 */
 };
 
-/* LP 10 Hz:  H(z) = K (1 + z^-1)^2 / (1 + a1 z^-1 + a2 z^-2),  guadagno in continua = 1 */
-const BiquadCoeffs_t BQ_GYRO_LP_10HZ =
+/* butter(1, [0.5, 10], 'band'): also removes the gyroscope offset (0 Hz component) */
+const float32_t COEFF_GYRO_BP[5U * IIR_NUM_STAGES] =            /* Gyroscope: band-pass 0.5-10 Hz */
 {
-    .b0 =  2.0083365564e-02f, .b1 =  4.0166731128e-02f, .b2 =  2.0083365564e-02f,
-    .a1 = -1.5610180758e+00f, .a2 =  6.4135153806e-01f
+    1.3069426966e-01f, 0.0f, -1.3069426966e-01f, 1.7342912598e+00f, -7.3861146068e-01f  /* b0, b1, b2, a1, a2 */
 };
 
 
-/* ===========================================================================
- * Biquad DF-II T
- * ========================================================================= */
-
-void Biquad_Init(Biquad_t *f, const BiquadCoeffs_t *c, float x0)
+/* Function seen in class (local maximum above a relative threshold) with one addition:
+ * until the signal goes back below the threshold it is still the same pulse, so only the
+ * highest peak is kept. In this way a long contact is counted only once. */
+/* Signal, length and relative threshold */
+HAL_StatusTypeDef find_peaks(const float32_t *buffer, uint16_t length, float32_t th_frac,
+                             /* Peak indices, maximum allowed, number found */
+                             uint16_t *peaks, uint16_t max_peaks, uint16_t *num_peaks)
 {
-    float g;
+    float32_t max_value, min_value, th;                         /* Maximum, minimum and absolute threshold */
+    uint32_t  max_index, min_index;                             /* Positions of maximum and minimum (not used) */
+    uint16_t  count = 0;                                        /* Peaks found */
+    uint8_t   new_pulse = 1;                                    /* 1 = waiting for a new pulse */
 
-    f->c = *c;
+    *num_peaks = 0;                                             /* No initial peak */
+    if (length < 3U)                                            /* At least 3 samples are needed */
+        return HAL_ERROR;                                       /* Signal too short */
 
-    /* Guadagno in continua H(1) = (b0 + b1 + b2) / (1 + a1 + a2) */
-    g = (c->b0 + c->b1 + c->b2) / (1.0f + c->a1 + c->a2);
+    arm_max_f32(buffer, length, &max_value, &max_index);        /* Signal maximum */
+    arm_min_f32(buffer, length, &min_value, &min_index);        /* Signal minimum */
+    th = th_frac * (max_value - min_value) + min_value;         /* Absolute threshold */
 
-    /* Stato di regime per ingresso costante x0 (si ottiene imponendo y[n] = g*x0 nelle equazioni DF-II T) */
-    f->y  = g * x0;
-    f->z2 = c->b2 * x0 - c->a2 * f->y;
-    f->z1 = c->b1 * x0 - c->a1 * f->y + f->z2;
-}
-
-float Biquad_Process(Biquad_t *f, float x)
-{
-    float y = f->c.b0 * x + f->z1;
-
-    f->z1 = f->c.b1 * x - f->c.a1 * y + f->z2;
-    f->z2 = f->c.b2 * x - f->c.a2 * y;
-    f->y  = y;
-
-    return y;
-}
-
-float Biquad_Hold(const Biquad_t *f)
-{
-    return f->y;
-}
-
-
-/* ===========================================================================
- * RMS
- * ========================================================================= */
-
-void Rms_Reset(RmsAcc_t *r)
-{
-    r->sum_sq = 0.0f;
-    r->n = 0;
-}
-
-void Rms_Add(RmsAcc_t *r, float x)
-{
-    r->sum_sq += x * x;
-    r->n++;
-}
-
-float Rms_Get(const RmsAcc_t *r)
-{
-    if (r->n == 0U)
-        return 0.0f;
-    return sqrtf(r->sum_sq / (float)r->n);
-}
-
-
-/* ===========================================================================
- * Attraversamenti dello zero
- * ========================================================================= */
-
-void ZC_Reset(ZeroCross_t *zc, float deadband)
-{
-    zc->deadband  = deadband;
-    zc->sign      = 0;
-    zc->crossings = 0;
-}
-
-void ZC_Update(ZeroCross_t *zc, float x)
-{
-    int8_t s;
-
-    if (x > zc->deadband)
-        s = 1;
-    else if (x < -zc->deadband)
-        s = -1;
-    else
-        return;                         /* dentro la banda morta: nessuna decisione */
-
-    if ((zc->sign != 0) && (s != zc->sign))
-        zc->crossings++;
-    zc->sign = s;
-}
-
-
-/* ===========================================================================
- * Rilevatore di picchi con isteresi e tempo refrattario
- * ========================================================================= */
-
-void PeakDet_Init(PeakDet_t *p, float th_high, float th_low, uint32_t refractory_samples)
-{
-    p->th_high       = th_high;
-    p->th_low        = th_low;
-    p->refractory    = refractory_samples;
-    p->active        = 0;
-    p->has_last      = 0;
-    p->cur_max       = 0.0f;
-    p->cur_max_idx   = 0;
-    p->last_peak_idx = 0;
-}
-
-uint8_t PeakDet_Update(PeakDet_t *p, float x, uint32_t idx, float *peak_val, uint32_t *peak_idx)
-{
-    if (!p->active)
+    for (uint16_t i = 1; i < length - 1U; i++)                  /* Excludes the first and the last sample */
     {
-        /* Inizio di un nuovo picco: soglia alta superata e tempo refrattario trascorso */
-        if (x > p->th_high)
+        if (buffer[i] <= th)                                    /* Signal below the threshold */
         {
-            if (p->has_last && ((idx - p->last_peak_idx) < p->refractory))
-                return 0;
-
-            p->active      = 1;
-            p->cur_max     = x;
-            p->cur_max_idx = idx;
+            new_pulse = 1;                                      /* Previous pulse finished */
         }
-        return 0;
+        else if ((buffer[i] > buffer[i - 1U]) && (buffer[i] > buffer[i + 1U]))  /* Local maximum above the threshold */
+        {
+            if (new_pulse)                                      /* First peak of the pulse */
+            {
+                if (count >= max_peaks)                         /* Peak array full */
+                    break;                                      /* Stops the search */
+                peaks[count++] = i;                             /* Saves the peak position */
+                new_pulse = 0;                                  /* Pulse in progress */
+            }
+            else if (buffer[i] > buffer[peaks[count - 1U]])     /* Higher peak in the same pulse */
+            {
+                peaks[count - 1U] = i;                          /* Replaces the previous peak */
+            }
+        }
     }
 
-    /* Picco in corso */
-    if (x > p->cur_max)
-    {
-        p->cur_max     = x;
-        p->cur_max_idx = idx;
-    }
-
-    if (x < p->th_low)
-    {
-        /* Discesa sotto la soglia bassa: picco confermato */
-        p->active        = 0;
-        p->has_last      = 1;
-        p->last_peak_idx = p->cur_max_idx;
-        *peak_val        = p->cur_max;
-        *peak_idx        = p->cur_max_idx;
-        return 1;
-    }
-
-    return 0;
+    *num_peaks = count;                                         /* Returns the number of peaks */
+    return HAL_OK;                                              /* Search completed */
 }
