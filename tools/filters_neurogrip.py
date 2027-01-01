@@ -7,6 +7,8 @@ frequency response in fig_filters.png.
 Usage: python filters_neurogrip.py      (requires numpy, scipy, matplotlib)
 """
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")                           # Figures are only saved to file, no window is opened
 import matplotlib.pyplot as plt
 from scipy.signal import butter, sosfreqz
 
@@ -39,4 +41,3 @@ plt.legend(loc="lower center", fontsize=8)
 plt.grid(True, alpha=0.4)
 plt.tight_layout()
 plt.savefig("fig_filters.png", dpi=200)
-plt.show()
