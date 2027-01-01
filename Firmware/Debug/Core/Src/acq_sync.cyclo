@@ -1,9 +1,0 @@
-../Core/Src/acq_sync.c:45:14:fsr_conductance	1
-../Core/Src/acq_sync.c:51:13:fsr_check	8
-../Core/Src/acq_sync.c:71:13:imu_set_status	3
-../Core/Src/acq_sync.c:83:13:imu_acquire	9
-../Core/Src/acq_sync.c:118:19:AcqSync_Init	7
-../Core/Src/acq_sync.c:147:9:AcqSync_Process	4
-../Core/Src/acq_sync.c:171:10:AcqSync_GetActiveFaults	1
-../Core/Src/acq_sync.c:176:6:AcqSync_SetFsrContactExpected	1
-../Core/Src/acq_sync.c:182:6:AcqSync_AdcConvCpltCallback	2

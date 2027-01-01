@@ -1,5 +1,0 @@
-../Core/Src/ds1307.c:48:9:bcd2Dec	1
-../Core/Src/ds1307.c:60:9:dec2Bcd	1
-../Core/Src/ds1307.c:67:8:ds1307rtc_init	2
-../Core/Src/ds1307.c:81:8:ds1307rtc_get_date_time	2
-../Core/Src/ds1307.c:134:8:ds1307rtc_set_date_time	2

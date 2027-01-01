@@ -1,6 +1,0 @@
-../Core/Src/mpu6500.c:41:16:bus_busy	2
-../Core/Src/mpu6500.c:46:26:write_reg	1
-../Core/Src/mpu6500.c:53:8:MPU6500_Init	11
-../Core/Src/mpu6500.c:81:8:MPU6500_ReadAll	3
-../Core/Src/mpu6500.c:112:8:MPU6500_Recover	2
-../Core/Src/mpu6500.c:122:9:MPU6500_GetWhoAmI	1

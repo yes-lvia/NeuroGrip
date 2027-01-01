@@ -1,7 +1,0 @@
-../Core/Src/visit_log.c:19:13:read_rtc	8	static
-../Core/Src/visit_log.c:25:9:VisitLog_Init	16	static
-../Core/Src/visit_log.c:34:9:VisitLog_RtcOk	4	static
-../Core/Src/visit_log.c:39:6:VisitLog_Now	48	static
-../Core/Src/visit_log.c:51:6:VisitLog_NewVisit	40	static
-../Core/Src/visit_log.c:64:13:VisitLog_GetVisitId	4	static
-../Core/Src/visit_log.c:69:6:VisitLog_Event	80	static
