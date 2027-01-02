@@ -2,7 +2,6 @@
 
 Usage: python record_log.py                       lists the available serial ports
        python record_log.py PORT visit1.txt       records until Ctrl+C is pressed
-       (PORT is for example COM5 on Windows, /dev/cu.usbmodem1103 on macOS)
 
 Requires pyserial. Only one program at a time can use the port: close any serial terminal first.
 """

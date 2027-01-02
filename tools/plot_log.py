@@ -12,7 +12,7 @@ If a test was repeated, the last complete attempt is used. The results computed 
 import sys
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")                           # Figures are only saved to file, no window is opened
+matplotlib.use("Agg")                           # Figures are only saved to file
 import matplotlib.pyplot as plt
 
 FS = 200                                        # Sampling frequency of the firmware [Hz]
