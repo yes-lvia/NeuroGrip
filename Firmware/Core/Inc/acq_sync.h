@@ -4,7 +4,7 @@
  *  NeuroGrip - synchronous acquisition of FSR and IMU at 200 Hz and fault checks.
  *
  *  Scheme (based on the course example ADC_InternalTemp_IT_2), every Ts = 5 ms:
- *   1. TIM6 update event -> TRGO starts the ADC1 conversion in hardware (no timer ISR);
+ *   1. TIM6 update event -> TRGO starts the ADC1 conversion in hardware;
  *   2. after about 12 us (260 cycles at 21.25 MHz) the conversion ends: the ADC callback
  *      saves the value and sets data_ready;
  *   3. in main, AcqSync_Process() sees data_ready, reads the IMU over I2C and builds the packet.

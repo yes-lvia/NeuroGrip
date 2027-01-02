@@ -1,8 +1,6 @@
 /*
  * SSD1306 library: https://github.com/afiskon/stm32-ssd1306 (license: Core/LICENSE_stm32-ssd1306.txt)
  *
- * Changes for NeuroGrip: I2C timeout SSD1306_I2C_TIMEOUT instead of HAL_MAX_DELAY; new function
- * ssd1306_UpdatePage(), extracted from ssd1306_UpdateScreen(), to send one page at a time.
  */
 
 #include "ssd1306.h"

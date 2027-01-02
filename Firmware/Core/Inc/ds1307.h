@@ -1,8 +1,5 @@
 /*
  * ds1307.h
- *
- *  Created on: Nov 24, 2026
- *      Author: Martino Giaquinto
  */
 
 #ifndef INC_DS1307_H_

@@ -11,8 +11,6 @@
  *   3. DSP_ProcessPacket(&pkt) at every sample, until it returns DSP_DONE
  *   4. after the 3 tests on both hands: DSP_BuildReport(&report)
  *
- *  WARNING: the thresholds are initial values to be tuned with experimental tests.
- *  The result is indicative and is not equivalent to an MDS-UPDRS assessment.
  */
 
 #ifndef INC_NEUROGRIP_DSP_H_
@@ -87,15 +85,15 @@ typedef struct
     float   gyro_mag;                                           /* Magnitude of the 0.5-10 Hz gyroscope signal [deg/s] */
 } DSP_Outputs_t;
 
-void                 DSP_Init(void);                            /* Clears results and filters */
+void                 DSP_Init(void);                                 /* Clears results and filters */
 void                 DSP_StartTest(NG_Hand_t hand, NG_Test_t test);  /* Starts a test */
-void                 DSP_AbortTest(void);                       /* Stops the test without computing the results */
-NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);  /* Processes one sample */
-NG_DspState_t        DSP_GetState(void);                        /* Current processing state */
-uint32_t             DSP_GetInvalidSamples(void);               /* Lost or faulty samples in the last test */
-const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand);        /* Results of the selected hand */
-const DSP_Outputs_t *DSP_GetOutputs(void);                      /* Latest filter outputs */
-void                 DSP_BuildReport(DiagnosticReport_t *rep);  /* Fills in the final report */
+void                 DSP_AbortTest(void);                            /* Stops the test without computing the results */
+NG_DspState_t        DSP_ProcessPacket(const SensorPacket_t *pkt);   /* Processes one sample */
+NG_DspState_t        DSP_GetState(void);                             /* Current processing state */
+uint32_t             DSP_GetInvalidSamples(void);                    /* Lost or faulty samples in the last test */
+const HandMetrics_t *DSP_GetHandMetrics(NG_Hand_t hand);             /* Results of the selected hand */
+const DSP_Outputs_t *DSP_GetOutputs(void);                           /* Latest filter outputs */
+void                 DSP_BuildReport(DiagnosticReport_t *rep);       /* Fills in the final report */
 
 /* CSV header and row of the last sample. They return the number of characters written. */
 int DSP_FormatCsvHeader(char *buf, size_t len);

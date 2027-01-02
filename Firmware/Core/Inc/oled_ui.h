@@ -3,8 +3,8 @@
  *
  *  NeuroGrip - screens on the SSD1306 128x64 display (afiskon/stm32-ssd1306 library).
  *
- *  ssd1306_UpdateScreen() sends the whole screen and at 400 kHz blocks the CPU for about 25 ms,
- *  i.e. 5 samples. To avoid losing samples, the screen is sent one page (128 bytes, about 3 ms)
+ *  ssd1306_UpdateScreen() sends the whole screen and at 400 kHz blocks the CPU for about 25 ms.
+ *  To avoid losing samples, the screen is sent one page (128 bytes, about 3 ms)
  *  at a time: OLED_Task() sends one page per sample, so a full screen takes 8 samples.
  */
 
@@ -21,7 +21,7 @@ uint8_t OLED_Task(void);                                        /* Sends one pag
 
 /* Screens: they only write to the library RAM buffer, without I2C traffic */
 void UI_Welcome(const char *now);
-void UI_Instructions(NG_Hand_t hand, NG_Test_t test);           /* Test instructions */
+void UI_Instructions(NG_Hand_t hand, NG_Test_t test);                  /* Test instructions */
 void UI_Ready(NG_Hand_t hand, NG_Test_t test, uint32_t seconds_left);  /* Countdown */
 /* Test in progress */
 void UI_Live(NG_Hand_t hand, NG_Test_t test, uint32_t elapsed_ms, uint32_t total_ms, const char *cue);

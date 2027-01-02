@@ -78,7 +78,7 @@ static void imu_set_status(int8_t result)
 }
 
 /* IMU reading. If the data is not available the sample is marked as invalid;
- * after IMU_MAX_ERRORS consecutive errors the sensor is declared faulty and the firmware
+ * after IMU_MAX_ERRORS consecutive errors, the sensor is declared faulty and the firmware
  * tries to reinitialize it once per second. */
 static void imu_acquire(SensorPacket_t *pkt)
 {

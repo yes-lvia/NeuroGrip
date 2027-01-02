@@ -2,9 +2,6 @@
  * mpu6500.c
  *
  *  NeuroGrip - I2C driver of the MPU-6500 IMU.
- *
- *  Sources: MPU-9250 product specification rev. 1.0 (Tables 1 and 2:
- *  sensitivity; par. 7.2: I2C address) and "MPU-6500 Register Map and Descriptions" (registers).
  */
 
 #include "mpu6500.h"
@@ -83,7 +80,7 @@ int8_t MPU6500_ReadAll(float accel_g[3], float gyro_dps[3])
     raw_ax = (int16_t)((data[0]  << 8) | data[1]);
     raw_ay = (int16_t)((data[2]  << 8) | data[3]);
     raw_az = (int16_t)((data[4]  << 8) | data[5]);
-    /* data[6] and data[7]: temperature, not used */
+    /* data[6] and data[7]: temperature, not used in this application */
     raw_gx = (int16_t)((data[8]  << 8) | data[9]);
     raw_gy = (int16_t)((data[10] << 8) | data[11]);
     raw_gz = (int16_t)((data[12] << 8) | data[13]);

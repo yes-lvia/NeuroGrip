@@ -4,10 +4,10 @@
  *  NeuroGrip - date and time of the visit events (DS1307 on I2C3).
  *
  *  Row sent over the UART for each event:
- *    # EVT,<visit id>,<type>,<hand>,<test>,<YYYY-MM-DD hh:mm:ss>,<tick_ms>
+ *  # EVT,<visit id>,<type>,<hand>,<test>,<DD/MM/YYYY hh:mm>,<tick_ms>
  *  hand is RH (right), LH (left) or - (none); test is 1, 2, 3 or 0 (none).
  *  tick_ms is HAL_GetTick(), like the t_ms column of the CSV: it links the samples to date and time
- *  (sample time = event time + t_ms - tick_ms).
+ *  (sample time = event time + t_ms - tick_ms, with the resolution of the event time: 1 minute).
  */
 
 #ifndef INC_VISIT_LOG_H_
@@ -16,7 +16,7 @@
 #include <stdint.h>
 #include "i2c.h"
 
-#define VLOG_TIME_LEN       32U                                 /* Room for "YYYY-MM-DD hh:mm:ss" */
+#define VLOG_TIME_LEN       32U                                 /* Room for "DD-MM-YYYY hh:mm" */
 
 /* Initializes the DS1307 and sends the BOOT event. Returns 1 if the time is available. */
 uint8_t     VisitLog_Init(I2C_HandleTypeDef *hi2c_rtc);

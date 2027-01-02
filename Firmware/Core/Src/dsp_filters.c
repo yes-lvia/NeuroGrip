@@ -34,14 +34,12 @@ const float32_t COEFF_GYRO_BP[5U * IIR_NUM_STAGES] =
 };
 
 
-/* Peak detection presented in the course (local maximum above a relative threshold) with one addition:
- * until the signal goes back below the threshold it is still the same pulse, so only the
- * highest peak is kept. In this way a long contact is counted only once. */
+/* Peak detection */
 HAL_StatusTypeDef find_peaks(const float32_t *buffer, uint16_t length, float32_t th_frac,
                              uint16_t *peaks, uint16_t max_peaks, uint16_t *num_peaks)
 {
     float32_t max_value, min_value, th;
-    uint32_t  max_index, min_index;                             /* Positions of maximum and minimum (not used) */
+    uint32_t  max_index, min_index;     /* Required by arm_max_f32 and arm_min_f32, not used in this application */
     uint16_t  count = 0;
     uint8_t   new_pulse = 1;                                    /* 1 = waiting for a new pulse */
 

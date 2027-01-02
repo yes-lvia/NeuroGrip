@@ -10,9 +10,7 @@
 #include "neurogrip_dsp.h"
 #include "dsp_filters.h"
 
-/* ---------------------------------------------------------------------------
- * Parameters (initial values to be tuned experimentally)
- * ------------------------------------------------------------------------- */
+/* Parameters (initial values to be tuned experimentally) */
 
 /* Alert thresholds, one per biomarker: alert if value >= threshold
  * (for the tapping frequency, alert if value < threshold) */
@@ -45,9 +43,7 @@ static const float alert_threshold[N_BIO] =
 #define TAP_N_MEAN              3U                              /* Taps averaged at the start and at the end */
 #define MAX_PEAKS               125U                            /* Size of the peak arrays */
 
-/* ---------------------------------------------------------------------------
- * Module state
- * ------------------------------------------------------------------------- */
+/* Module state */
 static NG_DspState_t state    = DSP_IDLE;                       /* Processing state */
 static NG_Hand_t     cur_hand = HAND_RIGHT;                     /* Hand under test */
 static NG_Test_t     cur_test = TEST_NONE;                      /* Test in progress */
@@ -74,9 +70,7 @@ static float    tap_force[MAX_PEAKS];                           /* Force of each
 static float    tap_speed[MAX_PEAKS];                           /* Maximum hand speed before each tap [deg/s] */
 
 
-/* ---------------------------------------------------------------------------
- * Helper functions
- * ------------------------------------------------------------------------- */
+/* Helper functions */
 
 /* Magnitude of a 3-component vector */
 static float magnitude(const float v[3])
@@ -148,9 +142,7 @@ static void window_store(void)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Test 1: rest tremor
- * ------------------------------------------------------------------------- */
+/* Test 1: rest tremor */
 static void rest_analyze(HandMetrics_t *m)
 {
     const uint16_t n = DSP_REST_SAMPLES - DSP_SKIP_SAMPLES;
@@ -175,9 +167,7 @@ static void rest_analyze(HandMetrics_t *m)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Test 2: pinch and release
- * ------------------------------------------------------------------------- */
+/* Test 2: pinch and release */
 static void pinch_analyze(HandMetrics_t *m)
 {
     const float   *force    = window[0];
@@ -202,14 +192,14 @@ static void pinch_analyze(HandMetrics_t *m)
      * phase is not used: if the force slowly decreases, it would overestimate the release time. */
     arm_mean_f32(&force[i_rel - PINCH_REF_SAMPLES], PINCH_REF_SAMPLES, &ref);
 
-    /* First sample below 10% after the "RELEASE" cue... */
+    /* First sample below 10% after the "RELEASE" cue */
     i10 = i_rel;
     while ((i10 < DSP_PINCH_SAMPLES) && (force[i10] >= 0.1f * ref))
         i10++;
     if (i10 == DSP_PINCH_SAMPLES)
         return;                                                 /* The hand was not opened within the test */
 
-    /* ...and, going backwards, last sample above 90% */
+    /* Last sample above 90% */
     i90 = i10;
     while ((i90 > i_hold) && (force[i90] < 0.9f * ref))
         i90--;
@@ -218,9 +208,7 @@ static void pinch_analyze(HandMetrics_t *m)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Test 3: finger tapping
- * ------------------------------------------------------------------------- */
+/* Test 3: finger tapping */
 static void tapping_analyze(HandMetrics_t *m)
 {
     const uint16_t n     = TAP_STOP_MS / NG_TS_MS - DSP_SKIP_SAMPLES;  /* Up to "STOP" */
@@ -263,9 +251,7 @@ static void tapping_analyze(HandMetrics_t *m)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Alerts: comparison of each biomarker with its threshold
- * ------------------------------------------------------------------------- */
+/* Alerts: comparison of each biomarker with its threshold */
 static void set_alerts(HandMetrics_t *m)
 {
     for (uint8_t i = 0; i < N_BIO; i++)
@@ -283,9 +269,7 @@ static void set_alerts(HandMetrics_t *m)
 }
 
 
-/* ---------------------------------------------------------------------------
- * API
- * ------------------------------------------------------------------------- */
+/* API */
 
 void DSP_Init(void)
 {
@@ -402,8 +386,8 @@ const DSP_Outputs_t *DSP_GetOutputs(void)
     return &out;
 }
 
-/* Asymmetry: a biomarker beyond the threshold in at least one hand and an asymmetry index of at least
- * ASYMMETRY_PCT. Index = 100 * |R - L| / (R + L): 30% means that one value is about 1.9 times the other.
+/* Asymmetry: a biomarker beyond the threshold in at least one hand and an asymmetry index of at least ASYMMETRY_PCT.
+ * Index = 100 * |R - L| / (R + L): 30% means that one value is about 1.9 times the other.
  * The decrement is excluded because it is already a percentage difference. */
 void DSP_BuildReport(DiagnosticReport_t *rep)
 {
@@ -426,10 +410,7 @@ void DSP_BuildReport(DiagnosticReport_t *rep)
 }
 
 
-/* ---------------------------------------------------------------------------
- * CSV
- * ------------------------------------------------------------------------- */
-
+/* CSV */
 int DSP_FormatCsvHeader(char *buf, size_t len)
 {
     return snprintf(buf, len, "idx,t_ms,test,hand,fsr_v,fsr_lp,fsr_bp,acc_mag,acc_bp,gyro_mag,flags\r\n");

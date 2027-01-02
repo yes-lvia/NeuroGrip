@@ -42,9 +42,7 @@ static buttonDef   button;                                      /* B1 button han
 static uint32_t    press_time;                                  /* Press duration [samples] */
 
 
-/* ---------------------------------------------------------------------------
- * Helper functions
- * ------------------------------------------------------------------------- */
+/* Helper functions */
 
 /* Short press: detected on release. Long press: detected as soon as 1.5 s have elapsed. */
 static BtnEvent_t button_event(void)
@@ -198,11 +196,11 @@ static void run_test(void)
     else if (test == TEST_PINCH)
     {
         if (ms < PINCH_SQUEEZE_MS)
-            cue = "GET READY";                                  /* First 2 s: finger on the FSR, no pressure */
+            cue = "GET READY";                                  /* First 2s: finger on the FSR, no pressure */
         else if (ms < PINCH_RELEASE_MS)
-            cue = "SQUEEZE";                                    /* From 2 s to 7 s: pinch and hold */
+            cue = "SQUEEZE";                                    /* From 2s to 7s: pinch and hold */
         else
-            cue = "RELEASE";                                    /* From 7 s: open the hand */
+            cue = "RELEASE";                                    /* From 7s: open the hand */
         /* Contact expected only during the pinch */
         AcqSync_SetFsrContactExpected((ms >= PINCH_SQUEEZE_MS) && (ms < PINCH_RELEASE_MS));
     }
@@ -233,10 +231,7 @@ static void run_test(void)
 }
 
 
-/* ---------------------------------------------------------------------------
- * API
- * ------------------------------------------------------------------------- */
-
+/* API */
 void FSM_Init(void)
 {
     button_init(&button, GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);   /* B1 on PC13, initially not pressed */

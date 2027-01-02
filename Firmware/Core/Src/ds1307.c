@@ -1,11 +1,5 @@
 /*
  * ds1307.c
- *
- *  Created on: Nov 24, 2026
- *      Author: Martino Giaquinto
- *
- *  Changes for NeuroGrip: I2C timeout of 5 ms instead of HAL_MAX_DELAY, so that a missing RTC does not
- *  block the program; unused alternative code removed.
  */
 
 

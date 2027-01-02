@@ -11,10 +11,10 @@
 
 static DS1307_DateTimeTypeDef datetime;                         /* Last date and time read */
 static uint8_t rtc_ok = 0;                                      /* 1 = valid time */
-static char    visit_id[32] = "none";                        /* Visit identifier */
+static char    visit_id[32] = "none";                           /* Visit identifier */
 
 
-/* Updates datetime. If the CH bit (bit 7 of the seconds) is 1 the clock is stopped, i.e. the time
+/* Updates datetime. If the CH bit is 1 the clock is stopped, the time
  * has never been set: the converted seconds are >= 80 and the reading is not valid. */
 static void read_rtc(void)
 {
@@ -39,11 +39,11 @@ void VisitLog_Now(char *buf)
 {
     read_rtc();
     if (rtc_ok)
-        /* Format YYYY-MM-DD hh:mm:ss */
-        snprintf(buf, VLOG_TIME_LEN, "20%02u-%02u-%02u %02u:%02u:%02u", datetime.year, datetime.month,
-                 datetime.date, datetime.hours, datetime.minutes, datetime.seconds);
+        /* Format DD/MM/YYYY hh:mm */
+        snprintf(buf, VLOG_TIME_LEN, "%02u/%02u/20%02u %02u:%02u", datetime.date, datetime.month,
+                 datetime.year, datetime.hours, datetime.minutes);
     else
-        snprintf(buf, VLOG_TIME_LEN, "---------- --:--:--");
+        snprintf(buf, VLOG_TIME_LEN, "---------- --:--");
 }
 
 void VisitLog_NewVisit(void)

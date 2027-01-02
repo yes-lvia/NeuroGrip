@@ -16,10 +16,7 @@
 static uint8_t next_page = N_PAGES;                             /* N_PAGES = no transfer in progress */
 
 
-/* ---------------------------------------------------------------------------
- * Display management
- * ------------------------------------------------------------------------- */
-
+/* Display management */
 HAL_StatusTypeDef OLED_Init(void)
 {
     if (HAL_I2C_IsDeviceReady(&SSD1306_I2C_PORT, SSD1306_I2C_ADDR, 3, SSD1306_I2C_TIMEOUT) != HAL_OK)
@@ -45,9 +42,7 @@ uint8_t OLED_Task(void)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Helper functions
- * ------------------------------------------------------------------------- */
+/* Helper functions */
 
 /* Writes a text */
 static void text(uint8_t x, uint8_t y, const char *s, SSD1306_Font_t font, SSD1306_COLOR color)
@@ -88,17 +83,14 @@ static void test_header(const char *prefix, NG_Hand_t hand, NG_Test_t test)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Visit screens
- * ------------------------------------------------------------------------- */
-
+/* Visit screens */
 void UI_Welcome(const char *now)
 {
     ssd1306_Fill(Black);
     text(14, 2, "NeuroGrip", Font_11x18, White);
     line(3, "Motor sign assessment");
     line(4, now);
-    line(6, " Start: right hand");
+    line(6, " Start: left hand");
     line(7, " B1 short: start");
 }
 
@@ -106,14 +98,14 @@ void UI_Instructions(NG_Hand_t hand, NG_Test_t test)
 {
     test_header("TEST", hand, test);
 
-    if (test == TEST_REST)
+    if (test == TEST_REST)                                       /* Test 1: rest */
     {
         line(2, "Arm supported,");
         line(3, "hand relaxed,");
         line(4, "fingers still. 10 s");
         line(5, "Display: HOLD STILL");
     }
-    else if (test == TEST_PINCH)
+    else if (test == TEST_PINCH)                                /* Test 2: pinch */
     {
         line(2, "Index against thumb");
         line(3, "Display SQUEEZE:");
@@ -235,10 +227,7 @@ void UI_Fault(uint16_t cause, uint16_t now)
 }
 
 
-/* ---------------------------------------------------------------------------
- * Final report: one line per biomarker, RH (right hand) and LH (left hand) columns
- * ------------------------------------------------------------------------- */
-
+/*  Final report: one line per biomarker, RH (right hand) and LH (left hand) columns */
 void UI_ReportValues(const DiagnosticReport_t *rep)
 {
     /* Labels in NG_Bio_t order */
